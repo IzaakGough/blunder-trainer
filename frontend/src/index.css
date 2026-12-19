@@ -1,0 +1,23 @@
+:root {
+  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.health[data-state='ok'] {
+  color: #2e7d32;
+}
+
+.health[data-state='degraded'],
+.health[data-state='error'] {
+  color: #c62828;
+}
