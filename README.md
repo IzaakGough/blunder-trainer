@@ -83,6 +83,17 @@ the first sync takes the last 90 days or 200 games, whichever is smaller. Later 
 only games newer than the last imported one (deduped on source + game id). Games come from
 the public Lichess export API, so no token is needed.
 
+**Auto-sync:** opening the app syncs in the background if the last sync is older than
+`AUTO_SYNC_STALE_MINUTES` (default 10); the page stays usable and the list refreshes when
+it finishes. Syncs hold a per-user/source Postgres advisory lock, so a second concurrent
+sync or backfill (another tab, the button during auto-sync) gets HTTP 409 instead of running.
+
+**Import older games** (backfill) fetches up to `BACKFILL_BATCH_SIZE` (default 200) games
+older than the oldest stored one (or than the initial window if none are stored), with the
+same filters, and queues their analysis. It says whether more history likely remains (the
+batch was full); click again for the next batch. It doesn't move the incremental-sync
+watermark. There is no scheduled sync (that needs an always-on server).
+
 ## Game analysis
 
 Every newly imported game gets a row in `analysis_jobs` (same transaction as the import).

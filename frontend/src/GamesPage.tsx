@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   analysisInFlight,
   fetchAnalysisProgress,
@@ -6,14 +6,29 @@ import {
   type AnalysisProgress,
   type AnalysisStatus,
 } from './api/analysis'
-import { fetchGames, syncGames, type GamesPage as Page } from './api/games'
+import {
+  backfillGames,
+  fetchGames,
+  fetchSyncStatus,
+  shouldAutoSync,
+  SyncInProgressError,
+  syncGames,
+  type GamesPage as Page,
+} from './api/games'
 
 const SOURCE_LABELS: Record<string, string> = { lichess: 'Lichess' }
 
+// `auto`: started by opening the app (shown subtly) rather than by the Sync button.
 type SyncState =
   | { kind: 'idle' }
-  | { kind: 'syncing' }
-  | { kind: 'done'; imported: number }
+  | { kind: 'syncing'; auto: boolean }
+  | { kind: 'done'; imported: number; auto: boolean }
+  | { kind: 'error'; message: string; auto: boolean }
+
+type BackfillState =
+  | { kind: 'idle' }
+  | { kind: 'running' }
+  | { kind: 'done'; imported: number; more: boolean }
   | { kind: 'error'; message: string }
 
 const OUTCOME_LABELS: Record<string, string> = { win: 'Won', loss: 'Lost', draw: 'Draw' }
@@ -27,11 +42,22 @@ const ANALYSIS_LABELS: Record<AnalysisStatus, string> = {
 
 export const POLL_MS = 3000
 
-export function GamesPage({ pollMs = POLL_MS }: { pollMs?: number }) {
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+export function GamesPage({
+  pollMs = POLL_MS,
+  autoSync = true,
+}: {
+  pollMs?: number
+  /** Sync on open if the last sync is stale (see `shouldAutoSync`). */
+  autoSync?: boolean
+}) {
   const [page, setPage] = useState<Page | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [sync, setSync] = useState<SyncState>({ kind: 'idle' })
   const [progress, setProgress] = useState<AnalysisProgress | null>(null)
+  const [backfill, setBackfill] = useState<BackfillState>({ kind: 'idle' })
+  const autoSyncStarted = useRef(false)
 
   const refresh = useCallback(
     () =>
@@ -59,16 +85,59 @@ export function GamesPage({ pollMs = POLL_MS }: { pollMs?: number }) {
     return () => clearInterval(id)
   }, [inFlight, pollMs, refresh])
 
-  async function onSync() {
-    setSync({ kind: 'syncing' })
+  const runSync = useCallback(
+    async (auto: boolean) => {
+      setSync({ kind: 'syncing', auto })
+      try {
+        const res = await syncGames()
+        const imported = res.results.reduce((n, r) => n + r.imported, 0)
+        setSync({ kind: 'done', imported, auto })
+        await refresh()
+      } catch (e) {
+        if (auto && e instanceof SyncInProgressError) {
+          // Someone else (another tab) is already syncing; nothing to report.
+          setSync({ kind: 'idle' })
+          return
+        }
+        setSync({ kind: 'error', message: e instanceof Error ? e.message : 'Sync failed', auto })
+      }
+    },
+    [refresh],
+  )
+
+  // Auto-sync once on open, in the background: the page renders and stays usable meanwhile.
+  useEffect(() => {
+    if (!autoSync || autoSyncStarted.current) return
+    autoSyncStarted.current = true
+    void (async () => {
+      try {
+        if (!shouldAutoSync(await fetchSyncStatus())) return
+      } catch {
+        return
+      }
+      await runSync(true)
+    })()
+  }, [autoSync, runSync])
+
+  async function onBackfill() {
+    setBackfill({ kind: 'running' })
     try {
-      const res = await syncGames()
-      setSync({ kind: 'done', imported: res.results.reduce((n, r) => n + r.imported, 0) })
+      const res = await backfillGames()
+      setBackfill({
+        kind: 'done',
+        imported: res.results.reduce((n, r) => n + r.imported, 0),
+        more: res.results.some((r) => r.more_remaining),
+      })
       await refresh()
     } catch (e) {
-      setSync({ kind: 'error', message: e instanceof Error ? e.message : 'Sync failed' })
+      setBackfill({
+        kind: 'error',
+        message: e instanceof Error ? e.message : 'Import of older games failed',
+      })
     }
   }
+
+  const busy = sync.kind === 'syncing' || backfill.kind === 'running'
 
   async function onRetry() {
     try {
@@ -83,18 +152,47 @@ export function GamesPage({ pollMs = POLL_MS }: { pollMs?: number }) {
     <section>
       <div className="toolbar">
         <h2>Games</h2>
-        <button type="button" onClick={onSync} disabled={sync.kind === 'syncing'}>
-          {sync.kind === 'syncing' ? 'Syncing…' : 'Sync'}
+        <button type="button" onClick={() => void runSync(false)} disabled={busy}>
+          {sync.kind === 'syncing' && !sync.auto ? 'Syncing…' : 'Sync'}
         </button>
+        <button type="button" onClick={onBackfill} disabled={busy}>
+          {backfill.kind === 'running' ? 'Importing older games…' : 'Import older games'}
+        </button>
+        {sync.kind === 'syncing' && sync.auto && (
+          <span role="status" className="muted">
+            Checking for new games…
+          </span>
+        )}
       </div>
-      {sync.kind === 'done' && (
-        <p role="status">
-          Imported {sync.imported} new game{sync.imported === 1 ? '' : 's'}
+      {sync.kind === 'done' && !sync.auto && (
+        <p role="status">Imported {plural(sync.imported, 'new game')}</p>
+      )}
+      {sync.kind === 'done' && sync.auto && sync.imported > 0 && (
+        <p role="status" className="muted">
+          Synced {plural(sync.imported, 'new game')}
         </p>
       )}
-      {sync.kind === 'error' && (
+      {sync.kind === 'error' && !sync.auto && (
         <p role="alert" className="error">
           {sync.message}
+        </p>
+      )}
+      {sync.kind === 'error' && sync.auto && (
+        <p role="status" className="muted">
+          Auto-sync failed: {sync.message}
+        </p>
+      )}
+      {backfill.kind === 'done' && (
+        <p role="status">
+          Imported {plural(backfill.imported, 'older game')}.{' '}
+          {backfill.more
+            ? 'More history likely remains: click again to import more.'
+            : 'No older games left to import.'}
+        </p>
+      )}
+      {backfill.kind === 'error' && (
+        <p role="alert" className="error">
+          {backfill.message}
         </p>
       )}
       {loadError && (

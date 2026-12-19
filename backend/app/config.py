@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     engine_threads: int = Field(default=4, ge=1, le=64)
     engine_hash_mb: int = Field(default=256, ge=16, le=8192)
 
+    # Sync: opening the app auto-syncs if the last sync is older than this.
+    auto_sync_stale_minutes: float = Field(default=10, ge=0)
+    # Games imported per Backfill click.
+    backfill_batch_size: int = Field(default=200, ge=1, le=5000)
+
     # Postgres job queue (analysis_jobs).
     worker_poll_seconds: float = Field(default=2.0, gt=0)
     # A running job whose heartbeat is older than this is presumed orphaned (worker crashed).

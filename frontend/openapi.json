@@ -148,6 +148,7 @@
           "games"
         ],
         "summary": "Syncgames",
+        "description": "Import games newer than the last sync (first sync: the initial window).",
         "operationId": "syncGames",
         "responses": {
           "200": {
@@ -163,8 +164,94 @@
           "400": {
             "description": "Not configured"
           },
+          "409": {
+            "description": "A sync or backfill is already running"
+          },
           "502": {
             "description": "Source failed"
+          }
+        }
+      }
+    },
+    "/api/sync/status": {
+      "get": {
+        "tags": [
+          "games"
+        ],
+        "summary": "Getsyncstatus",
+        "description": "Whether the frontend should auto-sync on open (staleness is judged by server time).",
+        "operationId": "getSyncStatus",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/backfill": {
+      "post": {
+        "tags": [
+          "games"
+        ],
+        "summary": "Backfillgames",
+        "description": "Import a batch of games older than the oldest stored one, and queue their analysis.",
+        "operationId": "backfillGames",
+        "parameters": [
+          {
+            "name": "batch_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 5000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not configured"
+          },
+          "409": {
+            "description": "A sync or backfill is already running"
+          },
+          "502": {
+            "description": "Source failed"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }
@@ -247,6 +334,27 @@
           "failed"
         ],
         "title": "AnalysisProgress"
+      },
+      "BackfillResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SourceBackfillResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "total_games": {
+            "type": "integer",
+            "title": "Total Games"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results",
+          "total_games"
+        ],
+        "title": "BackfillResponse"
       },
       "GameSummary": {
         "properties": {
@@ -476,6 +584,34 @@
         ],
         "title": "ImportSettingsBody"
       },
+      "SourceBackfillResult": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "fetched": {
+            "type": "integer",
+            "title": "Fetched"
+          },
+          "imported": {
+            "type": "integer",
+            "title": "Imported"
+          },
+          "more_remaining": {
+            "type": "boolean",
+            "title": "More Remaining"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "fetched",
+          "imported",
+          "more_remaining"
+        ],
+        "title": "SourceBackfillResult"
+      },
       "SourceSyncResult": {
         "properties": {
           "source": {
@@ -519,6 +655,42 @@
           "total_games"
         ],
         "title": "SyncResponse"
+      },
+      "SyncStatus": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "stale_after_seconds": {
+            "type": "number",
+            "title": "Stale After Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "last_synced_at",
+          "stale",
+          "stale_after_seconds"
+        ],
+        "title": "SyncStatus"
       },
       "ValidationError": {
         "properties": {

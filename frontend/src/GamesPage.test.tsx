@@ -1,11 +1,27 @@
 import { render, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAnalysisProgress, retryFailedAnalysis, type AnalysisProgress } from './api/analysis'
-import { fetchGames, syncGames, type GameSummary } from './api/games'
+import {
+  backfillGames,
+  fetchGames,
+  fetchSyncStatus,
+  SyncInProgressError,
+  syncGames,
+  type GameSummary,
+  type SyncResponse,
+  type SyncStatus,
+} from './api/games'
 import { GamesPage } from './GamesPage'
 
-vi.mock('./api/games', () => ({ fetchGames: vi.fn(), syncGames: vi.fn() }))
+vi.mock('./api/games', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/games')>()),
+  fetchGames: vi.fn(),
+  syncGames: vi.fn(),
+  backfillGames: vi.fn(),
+  fetchSyncStatus: vi.fn(),
+}))
 vi.mock('./api/analysis', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/analysis')>()),
   fetchAnalysisProgress: vi.fn(),
@@ -15,6 +31,16 @@ const mockFetchGames = vi.mocked(fetchGames)
 const mockSyncGames = vi.mocked(syncGames)
 const mockProgress = vi.mocked(fetchAnalysisProgress)
 const mockRetry = vi.mocked(retryFailedAnalysis)
+const mockBackfill = vi.mocked(backfillGames)
+const mockSyncStatus = vi.mocked(fetchSyncStatus)
+
+const FRESH: SyncStatus = {
+  configured: true,
+  last_synced_at: '2026-12-19T10:00:00Z',
+  stale: false,
+  stale_after_seconds: 600,
+}
+const STALE: SyncStatus = { ...FRESH, stale: true }
 
 const game: GameSummary = {
   id: 1,
@@ -44,7 +70,10 @@ describe('GamesPage', () => {
     mockSyncGames.mockReset()
     mockProgress.mockReset()
     mockRetry.mockReset()
+    mockBackfill.mockReset()
+    mockSyncStatus.mockReset()
     mockProgress.mockResolvedValue(prog({}))
+    mockSyncStatus.mockResolvedValue(FRESH)
   })
 
   it('shows an empty state before any sync', async () => {
@@ -116,5 +145,97 @@ describe('GamesPage', () => {
     expect(await screen.findByText('Failed')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
     await waitFor(() => expect(mockRetry).toHaveBeenCalledOnce())
+  })
+
+  it('auto-syncs on open when stale, without blocking the page', async () => {
+    mockSyncStatus.mockResolvedValue(STALE)
+    mockFetchGames
+      .mockResolvedValueOnce({ total: 1, items: [game] })
+      .mockResolvedValue({ total: 2, items: [{ ...game, id: 2, opponent_name: 'Newer' }, game] })
+    let finish!: (r: SyncResponse) => void
+    mockSyncGames.mockReturnValue(new Promise((r) => (finish = r)))
+    render(<GamesPage />)
+
+    // The list and the buttons are there while the auto-sync runs.
+    expect(await screen.findByText('Checking for new games…')).toBeInTheDocument()
+    expect(screen.getByText('Opponent_A', { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled()
+
+    finish({ results: [{ source: 'lichess', fetched: 1, imported: 1 }], total_games: 2 })
+    expect(await screen.findByText('Synced 1 new game')).toBeInTheDocument()
+    expect(screen.getByText('Newer', { exact: false })).toBeInTheDocument()
+    expect(mockSyncGames).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled()
+  })
+
+  it('does not auto-sync when the last sync is recent', async () => {
+    mockFetchGames.mockResolvedValue({ total: 1, items: [game] })
+    render(<GamesPage />)
+    await screen.findByText('Won')
+    await waitFor(() => expect(mockSyncStatus).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(mockSyncGames).not.toHaveBeenCalled()
+  })
+
+  it('does not auto-sync before a username is configured', async () => {
+    mockSyncStatus.mockResolvedValue({ ...STALE, configured: false, last_synced_at: null })
+    mockFetchGames.mockResolvedValue({ total: 0, items: [] })
+    render(<GamesPage />)
+    await screen.findByText(/No games yet/)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(mockSyncGames).not.toHaveBeenCalled()
+  })
+
+  it('auto-syncs only once per open, even under StrictMode', async () => {
+    mockSyncStatus.mockResolvedValue(STALE)
+    mockFetchGames.mockResolvedValue({ total: 0, items: [] })
+    mockSyncGames.mockResolvedValue({ results: [], total_games: 0 })
+    render(
+      <StrictMode>
+        <GamesPage />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(mockSyncGames).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(mockSyncStatus).toHaveBeenCalledOnce()
+    expect(mockSyncGames).toHaveBeenCalledOnce()
+  })
+
+  it('stays quiet if another tab is already syncing', async () => {
+    mockSyncStatus.mockResolvedValue(STALE)
+    mockFetchGames.mockResolvedValue({ total: 0, items: [] })
+    mockSyncGames.mockRejectedValue(new SyncInProgressError())
+    render(<GamesPage />)
+    await waitFor(() => expect(mockSyncGames).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('imports older games and says whether more remain', async () => {
+    mockFetchGames
+      .mockResolvedValueOnce({ total: 1, items: [game] })
+      .mockResolvedValue({ total: 201, items: [game] })
+    mockBackfill
+      .mockResolvedValueOnce({
+        results: [{ source: 'lichess', fetched: 200, imported: 200, more_remaining: true }],
+        total_games: 201,
+      })
+      .mockResolvedValueOnce({
+        results: [{ source: 'lichess', fetched: 0, imported: 0, more_remaining: false }],
+        total_games: 201,
+      })
+    render(<GamesPage />)
+    await screen.findByText('Won')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Import older games' }))
+    expect(await screen.findByText(/Imported 200 older games/)).toHaveTextContent(
+      'More history likely remains',
+    )
+    expect(mockFetchGames).toHaveBeenCalledTimes(2) // list refreshed
+
+    await userEvent.click(screen.getByRole('button', { name: 'Import older games' }))
+    expect(await screen.findByText(/Imported 0 older games/)).toHaveTextContent(
+      'No older games left',
+    )
   })
 })

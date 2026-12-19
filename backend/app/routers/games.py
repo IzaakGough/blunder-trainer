@@ -1,15 +1,24 @@
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_db
 from app.importers import GameImporter, ImporterError, get_importers
 from app.models import DEFAULT_USER_ID, AnalysisJob, Game
-from app.sync import SyncConfigError, sync_user
+from app.sync import (
+    SyncConfigError,
+    SyncInProgressError,
+    backfill_user,
+    configured_usernames,
+    is_stale,
+    last_synced_at,
+    sync_user,
+)
 
 router = APIRouter(prefix="/api", tags=["games"])
 
@@ -51,6 +60,32 @@ class SyncResponse(BaseModel):
     total_games: int
 
 
+class SourceBackfillResult(SourceSyncResult):
+    more_remaining: bool
+    """True if the batch was full, so older games probably remain."""
+
+
+class BackfillResponse(BaseModel):
+    results: list[SourceBackfillResult]
+    total_games: int
+
+
+class SyncStatus(BaseModel):
+    configured: bool
+    last_synced_at: datetime | None
+    """Least recent sync over the configured sources (None: never synced)."""
+    stale: bool
+    """True if auto-sync should run now (configured and last sync older than the threshold)."""
+    stale_after_seconds: float
+
+
+_SYNC_ERRORS = {
+    400: {"description": "Not configured"},
+    409: {"description": "A sync or backfill is already running"},
+    502: {"description": "Source failed"},
+}
+
+
 def _count(session: Session, user_id: int) -> int:
     return session.scalar(select(func.count()).where(Game.user_id == user_id)) or 0
 
@@ -82,23 +117,82 @@ def list_games(
     "/sync",
     response_model=SyncResponse,
     name="syncGames",
-    responses={400: {"description": "Not configured"}, 502: {"description": "Source failed"}},
+    responses=_SYNC_ERRORS,
 )
 def sync_games(
     session: Annotated[Session, Depends(get_db)],
     importers: Annotated[dict[str, GameImporter], Depends(get_importers)],
 ) -> SyncResponse:
+    """Import games newer than the last sync (first sync: the initial window)."""
     user_id = DEFAULT_USER_ID
     try:
         results = sync_user(session, user_id, importers)
-    except SyncConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ImporterError as exc:
-        session.rollback()
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        _raise_sync_error(session, exc)
     return SyncResponse(
         results=[
             SourceSyncResult(source=r.source, fetched=r.fetched, imported=r.imported)
+            for r in results
+        ],
+        total_games=_count(session, user_id),
+    )
+
+
+def _raise_sync_error(session: Session, exc: Exception) -> NoReturn:
+    session.rollback()
+    if isinstance(exc, SyncConfigError):
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if isinstance(exc, SyncInProgressError):
+        raise HTTPException(status_code=409, detail="A sync is already running") from exc
+    if isinstance(exc, ImporterError):
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    raise exc
+
+
+@router.get("/sync/status", response_model=SyncStatus, name="getSyncStatus")
+def sync_status(session: Annotated[Session, Depends(get_db)]) -> SyncStatus:
+    """Whether the frontend should auto-sync on open (staleness is judged by server time)."""
+    user_id = DEFAULT_USER_ID
+    threshold = timedelta(minutes=get_settings().auto_sync_stale_minutes)
+    try:
+        sources = list(configured_usernames(session, user_id))
+    except SyncConfigError:
+        sources = []
+    last = last_synced_at(session, user_id, sources) if sources else None
+    return SyncStatus(
+        configured=bool(sources),
+        last_synced_at=last,
+        stale=bool(sources) and is_stale(last, datetime.now(UTC), threshold),
+        stale_after_seconds=threshold.total_seconds(),
+    )
+
+
+@router.post(
+    "/sync/backfill",
+    response_model=BackfillResponse,
+    name="backfillGames",
+    responses=_SYNC_ERRORS,
+)
+def backfill_games(
+    session: Annotated[Session, Depends(get_db)],
+    importers: Annotated[dict[str, GameImporter], Depends(get_importers)],
+    batch_size: Annotated[int | None, Query(ge=1, le=5000)] = None,
+) -> BackfillResponse:
+    """Import a batch of games older than the oldest stored one, and queue their analysis."""
+    user_id = DEFAULT_USER_ID
+    size = batch_size or get_settings().backfill_batch_size
+    try:
+        results = backfill_user(session, user_id, importers, batch_size=size)
+    except Exception as exc:
+        _raise_sync_error(session, exc)
+    return BackfillResponse(
+        results=[
+            SourceBackfillResult(
+                source=r.source,
+                fetched=r.fetched,
+                imported=r.imported,
+                more_remaining=r.more_remaining,
+            )
             for r in results
         ],
         total_games=_count(session, user_id),

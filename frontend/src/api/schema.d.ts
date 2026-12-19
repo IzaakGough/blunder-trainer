@@ -65,8 +65,51 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Syncgames */
+        /**
+         * Syncgames
+         * @description Import games newer than the last sync (first sync: the initial window).
+         */
         post: operations["syncGames"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Getsyncstatus
+         * @description Whether the frontend should auto-sync on open (staleness is judged by server time).
+         */
+        get: operations["getSyncStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backfillgames
+         * @description Import a batch of games older than the oldest stored one, and queue their analysis.
+         */
+        post: operations["backfillGames"];
         delete?: never;
         options?: never;
         head?: never;
@@ -126,6 +169,13 @@ export interface components {
             running: number;
             /** Failed */
             failed: number;
+        };
+        /** BackfillResponse */
+        BackfillResponse: {
+            /** Results */
+            results: components["schemas"]["SourceBackfillResult"][];
+            /** Total Games */
+            total_games: number;
         };
         /** GameSummary */
         GameSummary: {
@@ -203,6 +253,17 @@ export interface components {
             /** Initial Max Games */
             initial_max_games: number;
         };
+        /** SourceBackfillResult */
+        SourceBackfillResult: {
+            /** Source */
+            source: string;
+            /** Fetched */
+            fetched: number;
+            /** Imported */
+            imported: number;
+            /** More Remaining */
+            more_remaining: boolean;
+        };
         /** SourceSyncResult */
         SourceSyncResult: {
             /** Source */
@@ -218,6 +279,17 @@ export interface components {
             results: components["schemas"]["SourceSyncResult"][];
             /** Total Games */
             total_games: number;
+        };
+        /** SyncStatus */
+        SyncStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Last Synced At */
+            last_synced_at: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Stale After Seconds */
+            stale_after_seconds: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -370,6 +442,85 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description A sync or backfill is already running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getSyncStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStatus"];
+                };
+            };
+        };
+    };
+    backfillGames: {
+        parameters: {
+            query?: {
+                batch_size?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillResponse"];
+                };
+            };
+            /** @description Not configured */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A sync or backfill is already running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
             /** @description Source failed */
             502: {
