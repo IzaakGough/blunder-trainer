@@ -190,6 +190,25 @@ def _move_win(p: Ply) -> _MoveWin:
     return _MoveWin(before=before, after=after, best=best, second=second)
 
 
+def move_drop(p: Ply) -> float | None:
+    """Win% the mover lost vs the engine's best move (mover's POV).
+
+    None when there are no engine lines or the move played IS the best move. Shared by the
+    detector and the stats page (app/stats.py), so "a blunder" means the same in both."""
+    if not p.lines or p.move_uci == p.lines[0].move_uci:
+        return None
+    w = _move_win(p)
+    return w.best - w.after
+
+
+def is_blunder(p: Ply, config: DetectorConfig = DEFAULT_CONFIG) -> bool:
+    """The move lost >= `config.min_drop` win% vs the best move: the detector's blunder
+    threshold, without its other puzzle filters (opening, clock, unique answer, decided
+    game). Counts blunders per game on the stats page (app/stats.py)."""
+    drop = move_drop(p)
+    return drop is not None and drop >= config.min_drop
+
+
 def detect_puzzles(
     plies: Iterable[Ply], my_color: Color, config: DetectorConfig = DEFAULT_CONFIG
 ) -> list[PuzzleCandidate]:
@@ -212,11 +231,9 @@ def _candidate(
         return None
     if p.clock_before is not None and p.clock_before < cfg.min_clock_seconds:
         return None
-    if not p.lines or p.move_uci == p.lines[0].move_uci:
+    if (drop := move_drop(p)) is None or drop < cfg.min_drop:
         return None
     w = _move_win(p)
-    if w.best - w.after < cfg.min_drop:
-        return None
     if w.second is None or w.best - w.second < cfg.unique_gap:
         return None
 

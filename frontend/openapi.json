@@ -706,6 +706,28 @@
           }
         }
       }
+    },
+    "/api/stats": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Getstats",
+        "description": "Practice stats, blunders per game over time (from game analysis) and breakdowns,\nand repeat mistakes per week.",
+        "operationId": "getStats",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsOut"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -890,6 +912,96 @@
           "total_games"
         ],
         "title": "BackfillResponse"
+      },
+      "BlunderRate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "games": {
+            "type": "integer",
+            "title": "Games"
+          },
+          "blunders": {
+            "type": "integer",
+            "title": "Blunders"
+          },
+          "per_game": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Game"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "games",
+          "blunders",
+          "per_game"
+        ],
+        "title": "BlunderRate"
+      },
+      "GameStatsOut": {
+        "properties": {
+          "games_analysed": {
+            "type": "integer",
+            "title": "Games Analysed"
+          },
+          "blunders": {
+            "type": "integer",
+            "title": "Blunders"
+          },
+          "blunder_threshold": {
+            "type": "number",
+            "title": "Blunder Threshold"
+          },
+          "weekly": {
+            "items": {
+              "$ref": "#/components/schemas/WeekBlunders"
+            },
+            "type": "array",
+            "title": "Weekly"
+          },
+          "by_phase": {
+            "items": {
+              "$ref": "#/components/schemas/BlunderRate"
+            },
+            "type": "array",
+            "title": "By Phase"
+          },
+          "by_speed": {
+            "items": {
+              "$ref": "#/components/schemas/BlunderRate"
+            },
+            "type": "array",
+            "title": "By Speed"
+          },
+          "by_color": {
+            "items": {
+              "$ref": "#/components/schemas/BlunderRate"
+            },
+            "type": "array",
+            "title": "By Color"
+          }
+        },
+        "type": "object",
+        "required": [
+          "games_analysed",
+          "blunders",
+          "blunder_threshold",
+          "weekly",
+          "by_phase",
+          "by_speed",
+          "by_color"
+        ],
+        "title": "GameStatsOut"
       },
       "GameSummary": {
         "properties": {
@@ -1255,6 +1367,61 @@
         ],
         "title": "Occurrence",
         "description": "One game where I made this puzzle's mistake."
+      },
+      "PracticeStatsOut": {
+        "properties": {
+          "solved": {
+            "type": "integer",
+            "title": "Solved"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "correct": {
+            "type": "integer",
+            "title": "Correct"
+          },
+          "accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy"
+          },
+          "streak_days": {
+            "type": "integer",
+            "title": "Streak Days"
+          },
+          "reviews_due": {
+            "type": "integer",
+            "title": "Reviews Due"
+          },
+          "learned": {
+            "type": "integer",
+            "title": "Learned"
+          },
+          "puzzles_total": {
+            "type": "integer",
+            "title": "Puzzles Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "solved",
+          "attempts",
+          "correct",
+          "accuracy",
+          "streak_days",
+          "reviews_due",
+          "learned",
+          "puzzles_total"
+        ],
+        "title": "PracticeStatsOut"
       },
       "Progress": {
         "properties": {
@@ -1640,6 +1807,35 @@
         ],
         "title": "SourceSyncResult"
       },
+      "StatsOut": {
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "practice": {
+            "$ref": "#/components/schemas/PracticeStatsOut"
+          },
+          "games": {
+            "$ref": "#/components/schemas/GameStatsOut"
+          },
+          "repeat_mistakes": {
+            "items": {
+              "$ref": "#/components/schemas/WeekCountOut"
+            },
+            "type": "array",
+            "title": "Repeat Mistakes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timezone",
+          "practice",
+          "games",
+          "repeat_mistakes"
+        ],
+        "title": "StatsOut"
+      },
       "SyncResponse": {
         "properties": {
           "results": {
@@ -1981,6 +2177,66 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WeekBlunders": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "games": {
+            "type": "integer",
+            "title": "Games"
+          },
+          "blunders": {
+            "type": "integer",
+            "title": "Blunders"
+          },
+          "per_game": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Game"
+          },
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "games",
+          "blunders",
+          "per_game",
+          "week_start"
+        ],
+        "title": "WeekBlunders"
+      },
+      "WeekCountOut": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "count"
+        ],
+        "title": "WeekCountOut"
       }
     }
   }

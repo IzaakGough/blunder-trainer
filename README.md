@@ -18,6 +18,7 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
     puzzles.py   stores detector output in `puzzles` + occurrences; detect.py = re-run command
     lines.py     verified multi-move solution lines (engine, offline) + backfill command
     training.py  trainer: next-puzzle selection, pre-move position, attempt recording
+    stats.py     stats page aggregations (blunders per game from analysis, practice stats)
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
                0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts,
                0006 = FSRS state + grades, 0007 = puzzle lines + attempts' had_alternative,
@@ -245,6 +246,34 @@ rebuilt (`app.training.rebuild_srs`).
 `retire_after_days` (training settings, default 120) it is **learned**: it leaves the daily
 session and free practice, and the Train page shows the learned count. Lowering the setting
 retires more puzzles immediately; raising it brings them back.
+
+## Stats
+
+**Stats** (`/stats`) answers "is training reducing my mistakes?" from one endpoint,
+`GET /api/stats` (`app/stats.py`; aggregation on the backend). Weeks and days are local to
+the training-settings timezone; weeks start on Monday.
+
+- **Practice tiles:** puzzles solved (distinct puzzles with a correct attempt), accuracy
+  (attempts solved first try / all attempts), streak (consecutive local days with at least
+  one attempt, up to today or yesterday), reviews due today, learned (retired) and total
+  puzzles. Session and free-practice attempts both count. Reported puzzles are left out of
+  everything except the streak.
+- **Blunders per game by week** (the headline chart) comes from game analysis, not puzzles:
+  a blunder is one of my moves that lost at least the detector's `min_drop` (20) win% vs the
+  engine's best move (`app.detector.is_blunder`, same win% formula and threshold as the
+  detector, without its puzzle-only filters such as the opening skip or the clock). Only
+  games whose analysis job is `done` count. Weeks without games are gaps; the tooltip and
+  data table give each week's games count so small samples are visible.
+- **Breakdowns** (blunders per analysed game) by game phase, time control and my colour.
+  Phase of a move: **opening** = ply <= 20; otherwise **endgame** if the position has no
+  queens or at most 26 points of non-pawn material on the board (both sides; N/B 3, R 5,
+  Q 9, e.g. queen + minor piece each); otherwise **middlegame**.
+- **Repeat mistakes by week:** occurrences that lapsed an already-trained puzzle
+  (`puzzle_occurrences.caused_lapse`), by the week the game was played, from the week of my
+  first attempt to now.
+
+Charts are hand-rolled SVG (no chart library): hover or focus + arrow keys for the
+tooltip, and a data table under each chart.
 
 ## Tests and checks
 

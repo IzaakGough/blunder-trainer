@@ -281,6 +281,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Getstats
+         * @description Practice stats, blunders per game over time (from game analysis) and breakdowns,
+         *     and repeat mistakes per week.
+         */
+        get: operations["getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -360,6 +381,34 @@ export interface components {
             results: components["schemas"]["SourceBackfillResult"][];
             /** Total Games */
             total_games: number;
+        };
+        /** BlunderRate */
+        BlunderRate: {
+            /** Key */
+            key: string;
+            /** Games */
+            games: number;
+            /** Blunders */
+            blunders: number;
+            /** Per Game */
+            per_game: number | null;
+        };
+        /** GameStatsOut */
+        GameStatsOut: {
+            /** Games Analysed */
+            games_analysed: number;
+            /** Blunders */
+            blunders: number;
+            /** Blunder Threshold */
+            blunder_threshold: number;
+            /** Weekly */
+            weekly: components["schemas"]["WeekBlunders"][];
+            /** By Phase */
+            by_phase: components["schemas"]["BlunderRate"][];
+            /** By Speed */
+            by_speed: components["schemas"]["BlunderRate"][];
+            /** By Color */
+            by_color: components["schemas"]["BlunderRate"][];
         };
         /** GameSummary */
         GameSummary: {
@@ -491,6 +540,25 @@ export interface components {
             played_at: string;
             /** Opponent Name */
             opponent_name: string;
+        };
+        /** PracticeStatsOut */
+        PracticeStatsOut: {
+            /** Solved */
+            solved: number;
+            /** Attempts */
+            attempts: number;
+            /** Correct */
+            correct: number;
+            /** Accuracy */
+            accuracy: number | null;
+            /** Streak Days */
+            streak_days: number;
+            /** Reviews Due */
+            reviews_due: number;
+            /** Learned */
+            learned: number;
+            /** Puzzles Total */
+            puzzles_total: number;
         };
         /** Progress */
         Progress: {
@@ -625,6 +693,15 @@ export interface components {
             /** Imported */
             imported: number;
         };
+        /** StatsOut */
+        StatsOut: {
+            /** Timezone */
+            timezone: string;
+            practice: components["schemas"]["PracticeStatsOut"];
+            games: components["schemas"]["GameStatsOut"];
+            /** Repeat Mistakes */
+            repeat_mistakes: components["schemas"]["WeekCountOut"][];
+        };
         /** SyncResponse */
         SyncResponse: {
             /** Results */
@@ -747,6 +824,32 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WeekBlunders */
+        WeekBlunders: {
+            /** Key */
+            key: string;
+            /** Games */
+            games: number;
+            /** Blunders */
+            blunders: number;
+            /** Per Game */
+            per_game: number | null;
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+        };
+        /** WeekCountOut */
+        WeekCountOut: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+            /** Count */
+            count: number;
         };
     };
     responses: never;
@@ -1264,6 +1367,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsOut"];
                 };
             };
         };
