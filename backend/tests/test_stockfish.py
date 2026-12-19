@@ -50,3 +50,18 @@ def test_stockfish_finds_mates_with_white_pov_scores(engine: StockfishEngine) ->
     assert rows[-1]["eval_before_mate"] == 1  # White to move had mate in 1
     assert rows[-2]["move_san"] == "Nf6"
     assert rows[-2]["eval_after_mate"] == 1  # Black's Nf6?? allows mate in 1
+
+
+def test_stockfish_verifies_a_multi_move_line(engine: StockfishEngine) -> None:
+    from app.lines import LineConfig, build_line
+
+    # Back-rank mate in 2: Rd8+ Rxd8 Rxd8#.
+    fen = "r5k1/5ppp/8/8/8/8/3R1PPP/3R2K1 w - - 0 1"
+    steps = build_line(engine, fen, "d2d8", LineConfig(depth=10))
+    assert [s.san for s in steps] == ["Rd8+", "Rxd8", "Rxd8#"]
+
+    # Fork then cash in: Nc7+ (king moves) Nxa8, and the line stops there.
+    fen = "r3k3/7p/8/3N4/8/8/7P/4K3 w - - 0 1"
+    steps = build_line(engine, fen, "d5c7", LineConfig(depth=10))
+    assert [s.uci for s in steps][::2] == ["d5c7", "c7a8"]
+    assert len(steps) == 3

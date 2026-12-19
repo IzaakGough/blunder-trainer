@@ -611,6 +611,10 @@
             ],
             "title": "Grade"
           },
+          "had_alternative": {
+            "type": "boolean",
+            "title": "Had Alternative"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -633,6 +637,7 @@
           "result",
           "time_taken_ms",
           "grade",
+          "had_alternative",
           "created_at",
           "next_due",
           "interval_days"
@@ -917,6 +922,32 @@
         ],
         "title": "ImportSettingsBody"
       },
+      "LineStep": {
+        "properties": {
+          "uci": {
+            "type": "string",
+            "title": "Uci"
+          },
+          "san": {
+            "type": "string",
+            "title": "San"
+          },
+          "alternatives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alternatives",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "uci",
+          "san"
+        ],
+        "title": "LineStep"
+      },
       "NextPuzzle": {
         "properties": {
           "puzzle": {
@@ -1083,6 +1114,31 @@
             "type": "integer",
             "title": "Detector Version"
           },
+          "line": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LineStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "line_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Version"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1128,6 +1184,8 @@
           "win_after_best",
           "prev_move_uci",
           "detector_version",
+          "line",
+          "line_version",
           "created_at",
           "game_url",
           "lichess_url",
@@ -1355,6 +1413,31 @@
             "type": "integer",
             "title": "Detector Version"
           },
+          "line": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LineStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "line_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Version"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1411,6 +1494,8 @@
           "win_after_best",
           "prev_move_uci",
           "detector_version",
+          "line",
+          "line_version",
           "created_at",
           "game_url",
           "lichess_url",

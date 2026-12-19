@@ -15,9 +15,11 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
     worker.py    analysis worker process (`python -m app.worker`)
     detector.py  pure, versioned puzzle detector (analysis rows in -> puzzle candidates out)
     puzzles.py   stores detector output in `puzzles`; detect.py = re-run command
+    lines.py     verified multi-move solution lines (engine, offline) + backfill command
     training.py  trainer: next-puzzle selection, pre-move position, attempt recording
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
-               0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts)
+               0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts,
+               0006 = FSRS state + grades, 0007 = puzzle lines + attempts' had_alternative)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
@@ -146,6 +148,40 @@ uv run python -m app.detect --all          # or --game 12 34
 Re-runs upsert on (game, ply), so puzzle ids stay stable; puzzles no longer detected are
 removed. Review the output on the hidden page **http://localhost:5173/review**.
 
+## Puzzle lines (multi-move solutions)
+
+Puzzles teach the whole tactic, not just the first move. Right after detection the worker
+builds a **verified line** for each new puzzle with the engine (`app/lines.py`), so
+solving needs no engine at all:
+
+- Start with the detector's best move, then follow the engine: re-analyse each of **my**
+  positions (multipv 4, configured depth) and keep my move only if it's clearly the only
+  good one (best line's win% >= 2nd line's + 15, the detector's `unique_gap`; a mating line
+  is unique only if the 2nd line doesn't also mate; a move that mates on the spot is always
+  fine). The first move that isn't unique ends the line (before the reply leading to it).
+  Opponent replies are the engine's best move in the position after mine (re-analysed, not
+  the original PV).
+- Stop after my move when it mates, at 4 of my moves, or when the advantage is **cashed
+  in**: after the opponent's best reply I'm up >= 200cp of material vs the puzzle start,
+  that reply is neither a capture nor a check, and I'm still >= 70% to win.
+- At each of my moves, other multipv moves that still give me >= 70% win (about +2.3
+  pawns) are stored as **also winning** alternatives.
+
+Stored on the puzzle as `line` (`[{uci, san, alternatives}]`, my move first, ending on my
+move) with `line_version` (`LINE_VERSION` in `app/lines.py`; bump it when the rules change).
+A detector re-run keeps the line while the puzzle's position and best move are unchanged.
+When idle, the worker backfills lines for older puzzles one at a time; to do it in one go
+(needs Stockfish, see above):
+
+```powershell
+cd backend
+uv run python -m app.lines --all            # puzzles without a current line
+uv run python -m app.lines --all --force    # regenerate everything
+uv run python -m app.lines --game 12 34
+```
+
+Puzzles without a line yet are solved as a single move (`best_move_uci`).
+
 ## Training
 
 Open **Train** (`/train`) in the nav. Each puzzle starts on the position *before* the
@@ -155,6 +191,13 @@ oriented to my colour and the caption only says "vs. opponent · time control ·
 the puzzle type. Drag a move: the best move, or any move that mates, is correct; any other
 legal move is a fail; **Show solution** reveals it and also counts as a fail. Promotions
 auto-pick the solution's piece if it's the same move, else a queen.
+
+With a verified line, after each correct move the opponent's stored reply is played
+automatically (after a short pause) and I continue. At any step: the line's move or any
+mating move is correct (a mate ends the puzzle); a stored "also winning" move gets
+*"Good move, but there's a better one. Try again."* (not a fail; the piece goes back, and
+the attempt is stored with `had_alternative = true`, so a correct solve is graded Hard); anything
+else fails. **Show solution** plays the whole line on the board.
 
 After the attempt a panel shows the best move, what I played in the game with the win%
 swing, red (played) and green (best) arrows, the puzzle type, and a link to the move on

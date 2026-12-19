@@ -196,6 +196,14 @@ class Puzzle(UserOwnedMixin, Base):
     win_after_best: Mapped[float] = mapped_column(Float)
     prev_move_uci: Mapped[str | None] = mapped_column(String(5))  # opponent's move into it
     detector_version: Mapped[int]
+    # Verified multi-move solution (app/lines.py), generated offline with the engine:
+    # `[{"uci", "san", "alternatives": [uci, ...]}, ...]`, my move first, alternating with
+    # the opponent's replies, always ending on my move. `alternatives` (my plies only) are
+    # other moves that also clearly win there. NULL (with `line_version`) = not generated
+    # yet; the solution is then just `best_move_uci`. A detector re-run keeps the line
+    # while the puzzle's `fen` and `best_move_uci` are unchanged, else resets it to NULL.
+    line: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))
+    line_version: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -226,6 +234,8 @@ class PuzzleAttempt(UserOwnedMixin, Base):
     result: Mapped[str] = mapped_column(String(10))
     time_taken_ms: Mapped[int]
     grade: Mapped[int] = mapped_column(SmallInteger)
+    # Played a stored "also winning" move at some step ("good, but there's a better one").
+    had_alternative: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )

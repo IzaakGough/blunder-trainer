@@ -7,6 +7,7 @@ export type SessionProgress = components['schemas']['Progress']
 export type AttemptResult = components['schemas']['AttemptIn']['result']
 export type Attempt = components['schemas']['Attempt']
 export type TrainingSettings = components['schemas']['TrainingSettingsBody']
+export type LineStep = components['schemas']['LineStep']
 
 /** Next puzzle of today's session (puzzle null = session done) with progress.
  * `exclude` = the one just shown. */

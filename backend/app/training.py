@@ -235,6 +235,7 @@ def record_attempt(
         result=result,
         time_taken_ms=time_taken_ms,
         grade=int(grade),
+        had_alternative=had_alternative,
         created_at=now,
     )
     session.add(attempt)

@@ -3,10 +3,12 @@ import {
   buildTimeline,
   dropToUci,
   isFinished,
+  playReply,
   playMove,
   revealSolution,
   startSolve,
   timeTakenMs,
+  toSolvePuzzle,
 } from './solve'
 
 // White to move: Qxf7# is mate, but the stored "best" move is Qxe5+ (to test the mate rule).
@@ -111,5 +113,99 @@ describe('buildTimeline', () => {
     const { frames, puzzleIndex } = buildTimeline(null, 'e2e4', afterE4, ['e7e5', 'e5e3'])
     expect(puzzleIndex).toBe(0)
     expect(frames.map((f) => f.lastMove)).toEqual([null, 'e7e5'])
+  })
+})
+
+describe('multi-move lines', () => {
+  // Back-rank mate in 2: Rd8+ Rxd8 Rxd8#. Rd7 is stored as "also winning" at step 0.
+  const BACK_RANK = 'r5k1/5ppp/8/8/8/8/3R1PPP/3R2K1 w - - 0 1'
+  const line = {
+    fen: BACK_RANK,
+    solution: ['d2d8', 'a8d8', 'd1d8'],
+    alternatives: [['d2d7'], [], []],
+  }
+
+  function afterFirstPair() {
+    const first = playMove(startSolve(line, 0), 'd2d8', 100)
+    return playReply(first.state, 600)
+  }
+
+  it('a correct move awaits the opponent reply, which playReply plays', () => {
+    const { state, feedback } = playMove(startSolve(line, 0), 'd2d8', 100)
+    expect(feedback).toBe('correct')
+    expect(state).toMatchObject({ step: 1, awaitingReply: true, result: null })
+    expect(playMove(state, 'd1d8', 150).feedback).toBe('ignored') // not my turn yet
+    const replied = playReply(state, 600)
+    expect(replied).toMatchObject({
+      step: 2,
+      awaitingReply: false,
+      result: null,
+      moves: ['d2d8', 'a8d8'],
+    })
+    expect(playReply(replied, 700)).toBe(replied) // nothing due
+  })
+
+  it('solves the whole line; the last move finishes it', () => {
+    const { state, feedback } = playMove(afterFirstPair(), 'd1d8', 2000)
+    expect(feedback).toBe('correct')
+    expect(state).toMatchObject({ result: 'correct', step: 3, hadAlternative: false })
+    expect(state.moves).toEqual(['d2d8', 'a8d8', 'd1d8'])
+    expect(timeTakenMs(state)).toBe(2000)
+  })
+
+  it('an also-winning move asks to try again without failing', () => {
+    const start = startSolve(line, 0)
+    const { state, feedback } = playMove(start, 'd2d7', 50)
+    expect(feedback).toBe('alternative')
+    expect(state).toMatchObject({ fen: BACK_RANK, step: 0, moves: [], result: null })
+    expect(state.hadAlternative).toBe(true)
+    const done = playReply(playMove(state, 'd2d8', 60).state, 70)
+    const solved = playMove(done, 'd1d8', 80).state
+    expect(solved.result).toBe('correct')
+    expect(solved.hadAlternative).toBe(true) // remembered for grading
+  })
+
+  it('any mating move mid-line is correct and ends the puzzle', () => {
+    const odd = { ...line, solution: ['d2d8', 'a8d8', 'h2h3', 'g8f8', 'd1d8'] }
+    const s = playReply(playMove(startSolve(odd, 0), 'd2d8', 1).state, 2)
+    const { state, feedback } = playMove(s, 'd1d8', 3)
+    expect(feedback).toBe('correct')
+    expect(state.result).toBe('correct')
+  })
+
+  it('a wrong move mid-line fails', () => {
+    const { state, feedback } = playMove(afterFirstPair(), 'h2h3', 900)
+    expect(feedback).toBe('wrong')
+    expect(state.result).toBe('failed')
+    expect(state.moves).toEqual(['d2d8', 'a8d8', 'h2h3'])
+  })
+
+  it('reveal works mid-line, even while a reply is due', () => {
+    const { state } = playMove(startSolve(line, 0), 'd2d8', 100)
+    const revealed = revealSolution(state, 200)
+    expect(revealed).toMatchObject({ result: 'revealed', awaitingReply: false })
+    expect(playReply(revealed, 300)).toBe(revealed)
+  })
+
+  it('the full line steps through as a timeline', () => {
+    const { frames } = buildTimeline(null, null, BACK_RANK, line.solution)
+    expect(frames.map((f) => f.lastMove)).toEqual([null, 'd2d8', 'a8d8', 'd1d8'])
+  })
+
+  it('builds the solve input from the API line, or the best move without one', () => {
+    expect(toSolvePuzzle({ fen: BACK_RANK, best_move_uci: 'd2d8', line: null })).toEqual({
+      fen: BACK_RANK,
+      solution: ['d2d8'],
+    })
+    const api = {
+      fen: BACK_RANK,
+      best_move_uci: 'd2d8',
+      line: [
+        { uci: 'd2d8', san: 'Rd8+', alternatives: ['d2d7'] },
+        { uci: 'a8d8', san: 'Rxd8', alternatives: [] },
+        { uci: 'd1d8', san: 'Rxd8#', alternatives: [] },
+      ],
+    }
+    expect(toSolvePuzzle(api)).toEqual(line)
   })
 })

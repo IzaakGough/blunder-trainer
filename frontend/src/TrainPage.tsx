@@ -9,15 +9,17 @@ import {
   type SessionProgress,
   type TrainingPuzzle,
 } from './api/train'
-import { formatTimeControl, relativeDate, winPct } from './train/format'
+import { formatLine, formatTimeControl, relativeDate, winPct } from './train/format'
 import {
   buildTimeline,
   dropToUci,
   isFinished,
   playMove,
+  playReply,
   revealSolution,
   startSolve,
   timeTakenMs,
+  toSolvePuzzle,
   type SolveState,
 } from './train/solve'
 
@@ -30,6 +32,14 @@ const BEST_COLOR = 'rgba(46, 125, 50, 0.8)'
 const LAST_MOVE_STYLE = { background: 'rgba(255, 213, 79, 0.45)' }
 /** Pause on the position before the opponent's move, then animate it in. */
 export const INTRO_DELAY_MS = 600
+/** Pause before the opponent's reply in a multi-move line. */
+export const REPLY_DELAY_MS = 500
+/** "Show solution" plays the line one move per this many ms. */
+export const REVEAL_STEP_MS = 900
+const ALSO_GOOD = "Good move, but there's a better one. Try again."
+
+/** The puzzle's verified line (UCI), else the engine PV from the analysis. */
+const solutionLine = (p: TrainingPuzzle) => (p.line?.length ? p.line.map((s) => s.uci) : p.best_line)
 
 /** Train: today's spaced-repetition session (due reviews, then new puzzles). */
 export function TrainPage() {
@@ -40,6 +50,8 @@ export function TrainPage() {
   const [solve, setSolve] = useState<SolveState | null>(null)
   const [view, setView] = useState(0)
   const [saveError, setSaveError] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [autoplay, setAutoplay] = useState(false)
   const loadSeq = useRef(0)
 
   const request = useCallback((exclude?: number) => {
@@ -70,7 +82,7 @@ export function TrainPage() {
             puzzle.prev_fen,
             puzzle.prev_move_uci,
             puzzle.fen,
-            finished ? puzzle.best_line : [],
+            finished ? solutionLine(puzzle) : [],
           )
         : null,
     [puzzle, finished],
@@ -81,7 +93,7 @@ export function TrainPage() {
     if (!puzzle || !timeline || solve) return
     const begin = () => {
       setView(timeline.puzzleIndex)
-      setSolve(startSolve({ fen: puzzle.fen, solution: [puzzle.best_move_uci] }, Date.now()))
+      setSolve(startSolve(toSolvePuzzle(puzzle), Date.now()))
     }
     if (timeline.puzzleIndex === 0) {
       begin()
@@ -94,24 +106,61 @@ export function TrainPage() {
   const finish = useCallback(
     (next: SolveState) => {
       setSolve(next)
+      setNotice(null)
       if (!puzzle || !timeline || !next.result) return
       setView(timeline.puzzleIndex)
       const id = puzzle.id
-      recordAttempt(id, next.result, timeTakenMs(next) ?? 0)
+      recordAttempt(id, next.result, timeTakenMs(next) ?? 0, {
+        hadAlternative: next.hadAlternative,
+      })
         .then((a) => setSaved((cur) => (a.puzzle_id === id ? a : cur)))
         .catch(() => setSaveError(true))
     },
     [puzzle, timeline],
   )
 
+  // After a correct move in a multi-move line, play the opponent's stored reply.
+  useEffect(() => {
+    if (!solve?.awaitingReply) return
+    const timer = setTimeout(() => {
+      const next = playReply(solve, Date.now())
+      if (isFinished(next)) finish(next)
+      else setSolve(next)
+    }, REPLY_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [solve, finish])
+
+  // "Show solution": step through the line once (arrow keys take over).
+  const lastFrame = timeline ? timeline.frames.length - 1 : 0
+  useEffect(() => {
+    if (!autoplay || view >= lastFrame) return
+    const timer = setTimeout(() => setView((v) => Math.min(lastFrame, v + 1)), REVEAL_STEP_MS)
+    return () => clearTimeout(timer)
+  }, [autoplay, view, lastFrame])
+
   const onDrop = (from: string, to: string | null): boolean => {
-    if (!solve || finished || !to || !timeline || view !== timeline.puzzleIndex) return false
+    if (!solve || finished || solve.awaitingReply || !to || !timeline) return false
+    if (view !== timeline.puzzleIndex) return false
     const uci = dropToUci(solve.fen, from, to, solve.puzzle.solution[solve.step])
     const { state, feedback } = playMove(solve, uci, Date.now())
     if (feedback === 'illegal' || feedback === 'ignored') return false
+    if (feedback === 'alternative') {
+      setSolve(state)
+      setNotice(ALSO_GOOD)
+      return false // the piece goes back: find the better move
+    }
     if (isFinished(state)) finish(state)
-    else setSolve(state)
+    else {
+      setSolve(state)
+      setNotice('✓ Correct, keep going…')
+    }
     return true
+  }
+
+  const reveal = () => {
+    if (!solve) return
+    finish(revealSolution(solve, Date.now()))
+    setAutoplay(true)
   }
 
   const next = useCallback(() => {
@@ -120,6 +169,8 @@ export function TrainPage() {
     setSaved(null)
     setSaveError(false)
     setLoadError(false)
+    setNotice(null)
+    setAutoplay(false)
     request(puzzle?.id)
   }, [request, puzzle])
 
@@ -136,6 +187,7 @@ export function TrainPage() {
       else if (e.key === 'ArrowRight') setView((v) => Math.min(last, v + 1))
       else if (e.key === 'Enter' && finished && tag !== 'A') next()
       else return
+      if (e.key !== 'Enter') setAutoplay(false)
       e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
@@ -179,7 +231,7 @@ export function TrainPage() {
             id: 'train',
             position,
             boardOrientation: puzzle.my_color,
-            allowDragging: Boolean(solve && !finished && atPuzzle),
+            allowDragging: Boolean(solve && !finished && !solve.awaitingReply && atPuzzle),
             arrows,
             squareStyles,
             onPieceDrop: ({ sourceSquare, targetSquare }) => onDrop(sourceSquare, targetSquare),
@@ -189,14 +241,15 @@ export function TrainPage() {
       {!finished && (
         <div className="toolbar">
           <span>{solve ? `Your move (${puzzle.my_color})` : 'Get ready…'}</span>
-          <button
-            type="button"
-            disabled={!solve}
-            onClick={() => solve && finish(revealSolution(solve, Date.now()))}
-          >
+          <button type="button" disabled={!solve} onClick={reveal}>
             Show solution
           </button>
         </div>
+      )}
+      {!finished && notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
       )}
       {finished && solve && (
         <RevealPanel puzzle={puzzle} solve={solve} saved={saved} onNext={next} />
@@ -264,6 +317,11 @@ function RevealPanel({
         Best was <strong>{p.best_move_san}</strong> (win% {winPct(p.win_before)} →{' '}
         {winPct(p.win_after_best)})
       </p>
+      {p.line && p.line.length > 1 && (
+        <p>
+          Line: <strong>{formatLine(p.fen, p.line.map((s) => s.san))}</strong>
+        </p>
+      )}
       <p>
         In the game you played <strong>{p.played_move_san}?</strong> (win% {winPct(p.win_before)} →{' '}
         {winPct(p.win_after_played)})

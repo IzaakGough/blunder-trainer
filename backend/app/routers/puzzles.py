@@ -22,6 +22,13 @@ router = APIRouter(prefix="/api", tags=["puzzles"])
 PuzzleTypeName = Literal["blunder", "missed_opportunity"]
 
 
+class LineStep(BaseModel):
+    uci: str
+    san: str
+    # My plies only: other moves that also clearly win here ("good, but there's a better one").
+    alternatives: list[str] = []
+
+
 class PuzzleSummary(BaseModel):
     id: int
     game_id: int
@@ -39,6 +46,10 @@ class PuzzleSummary(BaseModel):
     win_after_best: float
     prev_move_uci: str | None
     detector_version: int
+    # Verified solution (app/lines.py): my move first, alternating with the opponent's
+    # replies, ending on my move. None until generated: the solution is `best_move_uci`.
+    line: list[LineStep] | None
+    line_version: int | None
     created_at: datetime
     # From the game:
     game_url: str
@@ -96,6 +107,8 @@ def _summary(p: Puzzle, g: Game) -> PuzzleSummary:
         win_after_best=p.win_after_best,
         prev_move_uci=p.prev_move_uci,
         detector_version=p.detector_version,
+        line=[LineStep(**s) for s in p.line] if p.line else None,
+        line_version=p.line_version,
         created_at=p.created_at,
         game_url=g.url,
         lichess_url=f"{g.url}#{p.ply}",
@@ -179,6 +192,7 @@ class Attempt(BaseModel):
     result: AttemptResult
     time_taken_ms: int
     grade: GradeName  # automatic FSRS grade
+    had_alternative: bool
     created_at: datetime
     next_due: datetime  # when the puzzle comes back in the daily session
     interval_days: float
@@ -208,6 +222,7 @@ def post_attempt(
         result=attempt.result,
         time_taken_ms=attempt.time_taken_ms,
         grade=Grade(attempt.grade).name.lower(),
+        had_alternative=attempt.had_alternative,
         created_at=attempt.created_at,
         next_due=srs.due,
         interval_days=round(interval_days(srs), 2),

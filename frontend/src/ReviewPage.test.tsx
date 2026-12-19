@@ -34,6 +34,8 @@ const puzzle: PuzzleSummary = {
   win_after_best: 71.6,
   prev_move_uci: 'g1f3',
   detector_version: 1,
+  line: null,
+  line_version: null,
   created_at: '2026-12-19T10:00:00Z',
   game_url: 'https://lichess.org/abcd1234',
   lichess_url: 'https://lichess.org/abcd1234#22',

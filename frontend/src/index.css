@@ -184,3 +184,10 @@ td[data-analysis='failed'] {
 .train .hint {
   font-size: 0.85rem;
 }
+
+.train .notice {
+  margin: 0.5rem 0 0;
+  max-width: 32rem;
+  font-weight: 600;
+  color: #b26a00;
+}

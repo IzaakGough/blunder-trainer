@@ -11,6 +11,7 @@ import {
 } from './api/train'
 import App from './App'
 import { TrainPage } from './TrainPage'
+import { applyUci } from './train/solve'
 
 vi.mock('./api/train', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/train')>()),
@@ -58,6 +59,8 @@ const puzzle: TrainingPuzzle = {
   win_after_best: 100,
   prev_move_uci: 'g8f6',
   detector_version: 1,
+  line: null,
+  line_version: null,
   created_at: '2026-12-19T10:00:00Z',
   game_url: 'https://lichess.org/abcd1234',
   lichess_url: 'https://lichess.org/abcd1234#7',
@@ -86,6 +89,7 @@ const saved = (result: Attempt['result']): Attempt => ({
   result,
   time_taken_ms: 1000,
   grade: result === 'correct' ? 'easy' : 'again',
+  had_alternative: false,
   created_at: new Date().toISOString(),
   next_due: new Date(Date.now() + 4 * 86_400_000).toISOString(),
   interval_days: 4,
@@ -140,7 +144,9 @@ describe('TrainPage', () => {
       ['h5', 'f7', expect.stringContaining('46')],
     ])
     expect(board.allowDragging).toBe(false)
-    expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number))
+    expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
+      hadAlternative: false,
+    })
     expect(await screen.findByText('See again in 4 days')).toBeInTheDocument()
   })
 
@@ -151,7 +157,7 @@ describe('TrainPage', () => {
     expect(mockRecord).not.toHaveBeenCalled()
     drop('b2', 'b3')
     expect(await screen.findByText('✗ Not the best move.')).toBeInTheDocument()
-    expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number))
+    expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number), { hadAlternative: false })
   })
 
   it('show solution counts as a fail and reveals', async () => {
@@ -160,7 +166,7 @@ describe('TrainPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show solution' }))
     expect(screen.getByText('Solution shown.')).toBeInTheDocument()
     expect(screen.getByText('Missed opportunity')).toBeInTheDocument()
-    expect(mockRecord).toHaveBeenCalledWith(7, 'revealed', expect.any(Number))
+    expect(mockRecord).toHaveBeenCalledWith(7, 'revealed', expect.any(Number), { hadAlternative: false })
   })
 
   it('Enter loads the next puzzle once solved', async () => {
@@ -230,6 +236,96 @@ describe('TrainPage', () => {
     expect(await screen.findByText('Could not save this attempt.')).toBeInTheDocument()
     expect(screen.queryByText(/See again/)).not.toBeInTheDocument()
   })
+})
+
+describe('TrainPage multi-move lines', () => {
+  // Back-rank mate in 2: Rd8+ Rxd8 Rxd8#; Rd7 is stored as "also winning".
+  const BR = 'r5k1/5ppp/8/8/8/8/3R1PPP/3R2K1 w - - 0 4'
+  const AFTER_REPLY = applyUci(applyUci(BR, 'd2d8')!.fen, 'a8d8')!.fen
+  const MATED = applyUci(AFTER_REPLY, 'd1d8')!.fen
+  const linePuzzle: TrainingPuzzle = {
+    ...puzzle,
+    fen: BR,
+    best_move_uci: 'd2d8',
+    best_move_san: 'Rd8+',
+    best_line: ['d2d8', 'a8d8', 'd1d8', 'g8f8'],
+    played_move_uci: 'h2h3',
+    played_move_san: 'h3',
+    line: [
+      { uci: 'd2d8', san: 'Rd8+', alternatives: ['d2d7'] },
+      { uci: 'a8d8', san: 'Rxd8', alternatives: [] },
+      { uci: 'd1d8', san: 'Rxd8#', alternatives: [] },
+    ],
+    line_version: 1,
+  }
+
+  beforeEach(() => {
+    board = undefined as unknown as BoardOptions
+    mockNext.mockReset().mockResolvedValue(next(linePuzzle))
+    mockRecord.mockReset().mockImplementation(async (_id, result) => saved(result))
+  })
+
+  async function solveFirstPair() {
+    expect(drop('d2', 'd8')).toBe(true)
+    expect(screen.getByRole('status')).toHaveTextContent('Correct, keep going')
+    expect(board.allowDragging).toBe(false) // the reply is coming
+    await waitFor(() => expect(board.position).toBe(AFTER_REPLY))
+    await ready()
+  }
+
+  it('auto-plays the reply and solves the whole line', async () => {
+    render(<TrainPage />)
+    await ready()
+    await solveFirstPair()
+    expect(mockRecord).not.toHaveBeenCalled()
+    drop('d1', 'd8')
+    expect(await screen.findByText('✓ Correct!')).toBeInTheDocument()
+    expect(screen.getByText(/^Line:/)).toHaveTextContent('Line: 4. Rd8+ Rxd8 5. Rxd8#')
+    expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
+      hadAlternative: false,
+    })
+  })
+
+  it('an also-winning move asks to try again and is recorded', async () => {
+    render(<TrainPage />)
+    await ready()
+    expect(drop('d2', 'd7')).toBe(false) // snaps back
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Good move, but there's a better one. Try again.",
+    )
+    expect(board.position).toBe(BR)
+    expect(board.allowDragging).toBe(true)
+    await solveFirstPair()
+    drop('d1', 'd8')
+    await screen.findByText('✓ Correct!')
+    expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
+      hadAlternative: true,
+    })
+  })
+
+  it('a wrong move mid-line fails', async () => {
+    render(<TrainPage />)
+    await ready()
+    await solveFirstPair()
+    drop('h2', 'h3')
+    expect(await screen.findByText('✗ Not the best move.')).toBeInTheDocument()
+    expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number), {
+      hadAlternative: false,
+    })
+  })
+
+  it('show solution steps through the whole verified line', async () => {
+    render(<TrainPage />)
+    await ready()
+    await userEvent.click(screen.getByRole('button', { name: 'Show solution' }))
+    expect(board.position).toBe(BR)
+    await waitFor(() => expect(board.position).toBe(AFTER_REPLY), { timeout: 4000 })
+    await waitFor(() => expect(board.position).toBe(MATED), { timeout: 4000 })
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(board.position).toBe(MATED) // stays on the final position
+    await userEvent.keyboard('{ArrowRight}')
+    expect(board.position).toBe(MATED)
+  }, 15000)
 })
 
 describe('App navigation', () => {

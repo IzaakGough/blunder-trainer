@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, case, delete, func, null, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -36,9 +36,18 @@ def detect_for_game(session: Session, game_id: int, config: DetectorConfig = DEF
         values = [asdict(c) | {"user_id": game.user_id, "game_id": game_id} for c in candidates]
         stmt = insert(Puzzle).values(values)
         updatable = {k for k in values[0] if k not in ("user_id", "game_id", "ply")}
+        # The verified line (app/lines.py) only depends on the position and the first move:
+        # keep it while those are unchanged, else reset it so it gets regenerated.
+        same_start = and_(
+            Puzzle.fen == stmt.excluded.fen, Puzzle.best_move_uci == stmt.excluded.best_move_uci
+        )
+        keep_line = {
+            "line": case((same_start, Puzzle.line), else_=null()),
+            "line_version": case((same_start, Puzzle.line_version), else_=null()),
+        }
         stmt = stmt.on_conflict_do_update(
             index_elements=[Puzzle.game_id, Puzzle.ply],
-            set_={k: stmt.excluded[k] for k in updatable} | {"updated_at": func.now()},
+            set_={k: stmt.excluded[k] for k in updatable} | keep_line | {"updated_at": func.now()},
         )
         session.execute(stmt)
     return len(candidates)

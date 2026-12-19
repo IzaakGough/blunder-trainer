@@ -24,6 +24,7 @@ from app.analysis import analyse_game, store_analysis
 from app.config import Settings, get_settings
 from app.db import get_engine
 from app.engine import Engine, EngineConfig, StockfishEngine
+from app.lines import backfill_one, generate_lines
 from app.models import Game
 from app.puzzles import detect_for_game
 
@@ -99,6 +100,7 @@ class Worker:
                     raise LeaseLost
                 session.commit()
             self._detect(job.game_id)
+            self._lines(job.game_id)
         except Stopping:
             with self.session_factory() as session:
                 jobs.release(session, job.id, self.worker_id)
@@ -130,6 +132,36 @@ class Worker:
         except Exception:
             log.exception("game %s: puzzle detection failed", game_id)
 
+    def _lines(self, game_id: int) -> None:
+        """Build verified multi-move lines (app/lines.py) for the game's puzzles that lack a
+        current one. Failures are logged, not fatal: `python -m app.lines --all` backfills."""
+        try:
+            with self.session_factory() as session:
+                n = generate_lines(
+                    session, self.engine, game_ids=[game_id], should_stop=lambda: self.stopping
+                )
+            log.info("game %s: %s puzzle lines generated", game_id, n)
+        except Exception as exc:
+            log.exception("game %s: puzzle line generation failed", game_id)
+            if isinstance(exc, chess.engine.EngineError | chess.engine.EngineTerminatedError):
+                self.close()
+
+    def backfill_one_line(self) -> bool:
+        """Generate the line of one puzzle that lacks a current one (e.g. detected before
+        lines existed). Returns False if there was none, or on failure (logged)."""
+        try:
+            with self.session_factory() as session:
+                if backfill_one(session, self.engine) is None:
+                    return False
+            return True
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:
+            log.exception("puzzle line backfill failed")
+            if isinstance(exc, chess.engine.EngineError | chess.engine.EngineTerminatedError):
+                self.close()
+            return False
+
     def _on_position(self, job_id: int) -> Callable[[int, int], None]:
         last = time.monotonic()
 
@@ -151,6 +183,9 @@ class Worker:
             while not self.stopping:
                 try:
                     if self.run_once():
+                        continue
+                    # Idle: backfill a line for an older puzzle (one per poll).
+                    if self.backfill_one_line():
                         continue
                 except SQLAlchemyError as exc:
                     # DB down or not migrated yet: wait and retry rather than crash.

@@ -267,6 +267,8 @@ export interface components {
              * @enum {string}
              */
             grade: "again" | "hard" | "good" | "easy";
+            /** Had Alternative */
+            had_alternative: boolean;
             /**
              * Created At
              * Format: date-time
@@ -378,6 +380,18 @@ export interface components {
             /** Initial Max Games */
             initial_max_games: number;
         };
+        /** LineStep */
+        LineStep: {
+            /** Uci */
+            uci: string;
+            /** San */
+            san: string;
+            /**
+             * Alternatives
+             * @default []
+             */
+            alternatives: string[];
+        };
         /** NextPuzzle */
         NextPuzzle: {
             puzzle: components["schemas"]["TrainingPuzzle"] | null;
@@ -442,6 +456,10 @@ export interface components {
             prev_move_uci: string | null;
             /** Detector Version */
             detector_version: number;
+            /** Line */
+            line: components["schemas"]["LineStep"][] | null;
+            /** Line Version */
+            line_version: number | null;
             /**
              * Created At
              * Format: date-time
@@ -548,6 +566,10 @@ export interface components {
             prev_move_uci: string | null;
             /** Detector Version */
             detector_version: number;
+            /** Line */
+            line: components["schemas"]["LineStep"][] | null;
+            /** Line Version */
+            line_version: number | null;
             /**
              * Created At
              * Format: date-time
