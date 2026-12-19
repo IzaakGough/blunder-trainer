@@ -11,9 +11,11 @@ from app.detector import DETECTOR_VERSION
 from app.models import DEFAULT_USER_ID, Game, Puzzle, PuzzleOccurrence
 from app.srs import Grade, interval_days
 from app.training import (
+    Selection,
     SessionProgress,
     daily_session,
     position_before_prev_move,
+    practice_puzzle,
     record_attempt,
 )
 
@@ -191,13 +193,14 @@ class Progress(BaseModel):
     new_total: int
     new_per_day: int
     due_tomorrow: int  # reviews due by the end of tomorrow
-    puzzles_total: int  # 0 = nothing imported/detected yet
+    puzzles_total: int  # trainable puzzles (not reported, not learned)
+    learned: int  # retired: interval past the training setting `retire_after_days`
 
 
 class NextPuzzle(BaseModel):
     # None when today's session is done (or there are no puzzles yet).
     puzzle: TrainingPuzzle | None
-    kind: Literal["review", "new"] | None
+    kind: Literal["review", "new", "practice"] | None
     progress: Progress
 
 
@@ -209,7 +212,23 @@ def get_next_puzzle(
     ] = None,
 ) -> NextPuzzle:
     """Next puzzle of today's session: due reviews, then capped new ones (app/training.py)."""
-    sel = daily_session(session, DEFAULT_USER_ID, datetime.now(UTC), exclude)
+    return _next(session, daily_session(session, DEFAULT_USER_ID, datetime.now(UTC), exclude))
+
+
+@router.get("/train/practice", response_model=NextPuzzle, name="getPracticePuzzle", tags=["train"])
+def get_practice_puzzle(
+    session: Annotated[Session, Depends(get_db)],
+    exclude: Annotated[
+        int | None, Query(description="Puzzle just shown; skipped if possible")
+    ] = None,
+) -> NextPuzzle:
+    """A free-practice puzzle: any trainable (not reported, not learned) puzzle, weighted
+    towards weak ones; never the one just shown unless it's the only one. Record its
+    attempt with `mode: "practice"` so the schedule is left alone. Puzzle null = none."""
+    return _next(session, practice_puzzle(session, DEFAULT_USER_ID, datetime.now(UTC), exclude))
+
+
+def _next(session: Session, sel: Selection) -> NextPuzzle:
     progress = _progress(sel.progress)
     if sel.puzzle is None:
         return NextPuzzle(puzzle=None, kind=None, progress=progress)
@@ -235,6 +254,7 @@ def _progress(p: SessionProgress) -> Progress:
         new_per_day=p.new_per_day,
         due_tomorrow=p.due_tomorrow,
         puzzles_total=p.puzzles_total,
+        learned=p.learned,
     )
 
 
@@ -247,6 +267,8 @@ class AttemptIn(BaseModel):
     time_taken_ms: int = Field(ge=0)
     # Solved, but only after an "also good" (non-best but winning) move had to be retried.
     had_alternative: bool = False
+    # 'practice' (free practice): stored for stats; the schedule is not changed.
+    mode: Literal["session", "practice"] = "session"
 
 
 class Attempt(BaseModel):
@@ -256,9 +278,12 @@ class Attempt(BaseModel):
     time_taken_ms: int
     grade: GradeName  # automatic FSRS grade
     had_alternative: bool
+    mode: Literal["session", "practice"]
     created_at: datetime
-    next_due: datetime  # when the puzzle comes back in the daily session
-    interval_days: float
+    # When the puzzle comes back in the daily session (unchanged by practice attempts;
+    # None = practised but never scheduled, i.e. still new).
+    next_due: datetime | None
+    interval_days: float | None
 
 
 @router.post(
@@ -271,10 +296,15 @@ def post_attempt(
     puzzle_id: int, body: AttemptIn, session: Annotated[Session, Depends(get_db)]
 ) -> Attempt:
     """Record one solve attempt ('revealed' = pressed "Show solution", a fail), grade it
-    automatically and reschedule the puzzle (FSRS)."""
+    automatically and reschedule the puzzle (FSRS); practice attempts don't reschedule."""
     puzzle = _my_puzzle(session, puzzle_id)
     attempt, srs = record_attempt(
-        session, puzzle, body.result, body.time_taken_ms, had_alternative=body.had_alternative
+        session,
+        puzzle,
+        body.result,
+        body.time_taken_ms,
+        had_alternative=body.had_alternative,
+        mode=body.mode,
     )
     session.commit()
     return Attempt(
@@ -284,9 +314,10 @@ def post_attempt(
         time_taken_ms=attempt.time_taken_ms,
         grade=Grade(attempt.grade).name.lower(),
         had_alternative=attempt.had_alternative,
+        mode=body.mode,
         created_at=attempt.created_at,
-        next_due=srs.due,
-        interval_days=round(interval_days(srs), 2),
+        next_due=srs.due if srs else None,
+        interval_days=round(interval_days(srs), 2) if srs else None,
     )
 
 

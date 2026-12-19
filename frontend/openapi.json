@@ -507,13 +507,66 @@
         }
       }
     },
+    "/api/train/practice": {
+      "get": {
+        "tags": [
+          "puzzles",
+          "train"
+        ],
+        "summary": "Getpracticepuzzle",
+        "description": "A free-practice puzzle: any trainable (not reported, not learned) puzzle, weighted\ntowards weak ones; never the one just shown unless it's the only one. Record its\nattempt with `mode: \"practice\"` so the schedule is left alone. Puzzle null = none.",
+        "operationId": "getPracticePuzzle",
+        "parameters": [
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Puzzle just shown; skipped if possible",
+              "title": "Exclude"
+            },
+            "description": "Puzzle just shown; skipped if possible"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextPuzzle"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/puzzles/{puzzle_id}/attempts": {
       "post": {
         "tags": [
           "puzzles"
         ],
         "summary": "Recordattempt",
-        "description": "Record one solve attempt ('revealed' = pressed \"Show solution\", a fail), grade it\nautomatically and reschedule the puzzle (FSRS).",
+        "description": "Record one solve attempt ('revealed' = pressed \"Show solution\", a fail), grade it\nautomatically and reschedule the puzzle (FSRS); practice attempts don't reschedule.",
         "operationId": "recordAttempt",
         "parameters": [
           {
@@ -727,18 +780,40 @@
             "type": "boolean",
             "title": "Had Alternative"
           },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "session",
+              "practice"
+            ],
+            "title": "Mode"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
             "title": "Created At"
           },
           "next_due": {
-            "type": "string",
-            "format": "date-time",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Next Due"
           },
           "interval_days": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Interval Days"
           }
         },
@@ -750,6 +825,7 @@
           "time_taken_ms",
           "grade",
           "had_alternative",
+          "mode",
           "created_at",
           "next_due",
           "interval_days"
@@ -776,6 +852,15 @@
             "type": "boolean",
             "title": "Had Alternative",
             "default": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "session",
+              "practice"
+            ],
+            "title": "Mode",
+            "default": "session"
           }
         },
         "type": "object",
@@ -1078,7 +1163,8 @@
                 "type": "string",
                 "enum": [
                   "review",
-                  "new"
+                  "new",
+                  "practice"
                 ]
               },
               {
@@ -1199,6 +1285,10 @@
           "puzzles_total": {
             "type": "integer",
             "title": "Puzzles Total"
+          },
+          "learned": {
+            "type": "integer",
+            "title": "Learned"
           }
         },
         "type": "object",
@@ -1209,7 +1299,8 @@
           "new_total",
           "new_per_day",
           "due_tomorrow",
-          "puzzles_total"
+          "puzzles_total",
+          "learned"
         ],
         "title": "Progress"
       },
@@ -1834,6 +1925,14 @@
             "type": "string",
             "title": "Timezone",
             "description": "IANA timezone deciding where 'today' starts"
+          },
+          "retire_after_days": {
+            "type": "integer",
+            "maximum": 36500.0,
+            "minimum": 1.0,
+            "title": "Retire After Days",
+            "description": "Retire a puzzle (count it as learned) once its interval exceeds this",
+            "default": 120
           }
         },
         "type": "object",

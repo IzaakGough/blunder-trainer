@@ -54,6 +54,7 @@ def test_next_puzzle_is_none_without_puzzles(client: TestClient) -> None:
         "new_per_day": 10,
         "due_tomorrow": 0,
         "puzzles_total": 0,
+        "learned": 0,
     }
 
 
@@ -351,11 +352,19 @@ def test_training_settings_api(client: TestClient) -> None:
     assert client.get("/api/settings/training").json() == {
         "new_per_day": 10,
         "timezone": "Europe/London",
+        "retire_after_days": 120,
     }
-    body = {"new_per_day": 3, "timezone": "America/New_York"}
+    body = {"new_per_day": 3, "timezone": "America/New_York", "retire_after_days": 90}
     assert client.put("/api/settings/training", json=body).json() == body
     assert client.get("/api/settings/training").json() == body
     assert client.get("/api/train/next").json()["progress"]["new_per_day"] == 3
     bad = {"new_per_day": 3, "timezone": "Mars/Olympus"}
     assert client.put("/api/settings/training", json=bad).status_code == 422
     assert client.put("/api/settings/training", json=body | {"new_per_day": -1}).status_code == 422
+    assert (
+        client.put("/api/settings/training", json=body | {"retire_after_days": 0}).status_code
+        == 422
+    )
+    # Older clients that don't send the threshold get the default.
+    legacy = {"new_per_day": 3, "timezone": "America/New_York"}
+    assert client.put("/api/settings/training", json=legacy).json()["retire_after_days"] == 120

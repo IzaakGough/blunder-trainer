@@ -5,21 +5,29 @@ then most overdue first), then up to `new_per_day` NEW puzzles (never attempted;
 made in more games first, then most severe, then most recent game).
 "Today" is the owner's local day in `TrainingSettings.timezone`.
 
-All selection goes through `daily_session`; which puzzles may appear at all is decided by
-`_eligible` (it hides reported puzzles; extend it to hide retired ones), the review order by
+Free practice (`practice_puzzle`) serves any eligible puzzle, weighted towards weak ones;
+its attempts are stored with `mode = 'practice'` and never touch the schedule (nor count as
+introducing a new puzzle, nor as a review done today, nor feed `rebuild_srs`).
+
+Retirement: a puzzle whose current SRS interval exceeds `retire_after_days` is "learned" and
+leaves both the daily session and free practice (computed from `puzzle_srs`, no flag).
+
+All selection goes through `daily_session` / `practice_puzzle`; which puzzles may appear at
+all is decided by `_eligible` (mine, not reported, not retired), the review order by
 `_review_order` and the new-puzzle order by `_new_order`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.config import get_settings
 from app.models import (
@@ -35,15 +43,20 @@ from app.srs import SrsState, grade_attempt, replay, review
 
 DEFAULT_NEW_PER_DAY = 10
 DEFAULT_TIMEZONE = "Europe/London"
+DEFAULT_RETIRE_AFTER_DAYS = 120
 
-SessionKind = Literal["review", "new"]
+SessionKind = Literal["review", "new", "practice"]
+AttemptMode = Literal["session", "practice"]
 
 
 def get_training_settings(session: Session, user_id: int) -> TrainingSettings:
     """The user's training settings row, or an unsaved one holding the defaults."""
     row = session.scalar(select(TrainingSettings).where(TrainingSettings.user_id == user_id))
     return row or TrainingSettings(
-        user_id=user_id, new_per_day=DEFAULT_NEW_PER_DAY, timezone=DEFAULT_TIMEZONE
+        user_id=user_id,
+        new_per_day=DEFAULT_NEW_PER_DAY,
+        timezone=DEFAULT_TIMEZONE,
+        retire_after_days=DEFAULT_RETIRE_AFTER_DAYS,
     )
 
 
@@ -72,7 +85,8 @@ class SessionProgress:
     new_total: int  # new_done + new puzzles still to introduce today (cap: new_per_day)
     new_per_day: int
     due_tomorrow: int  # reviews due by the end of tomorrow (for "come back tomorrow")
-    puzzles_total: int  # puzzles that can appear in sessions at all
+    puzzles_total: int  # puzzles that can appear in sessions at all (not reported/retired)
+    learned: int  # retired puzzles: interval past `retire_after_days`
 
 
 @dataclass(frozen=True)
@@ -82,11 +96,38 @@ class Selection:
     progress: SessionProgress
 
 
-def _eligible(user_id: int) -> list[ColumnElement[bool]]:
-    """Puzzles that may appear in training at all: mine, not reported as bad (#12).
+def _retire_after_days(user_id: int) -> ColumnElement[int]:
+    """The user's retirement threshold (days) as a SQL expression (default if no settings)."""
+    return func.coalesce(
+        select(TrainingSettings.retire_after_days)
+        .where(TrainingSettings.user_id == user_id)
+        .scalar_subquery(),
+        DEFAULT_RETIRE_AFTER_DAYS,
+    )
 
-    #10 (free practice) reuses this; add retired puzzles here."""
-    return [Puzzle.user_id == user_id, Puzzle.reported_at.is_(None)]
+
+def _retired(user_id: int) -> ColumnElement[bool]:
+    """The puzzle is retired ("learned"): its current interval (due - last review, i.e.
+    app.srs.interval_days) exceeds the user's `retire_after_days`."""
+    srs = aliased(PuzzleSrs)  # not auto-correlated with a PuzzleSrs join in the outer query
+    return exists().where(
+        srs.puzzle_id == Puzzle.id,
+        srs.last_review.is_not(None),
+        func.extract("epoch", srs.due - srs.last_review) > _retire_after_days(user_id) * 86400,
+    )
+
+
+def _eligible(user_id: int) -> list[ColumnElement[bool]]:
+    """Puzzles that may appear in training at all (daily session and free practice):
+    mine, not reported as bad (#12), not retired (#10)."""
+    return [Puzzle.user_id == user_id, Puzzle.reported_at.is_(None), ~_retired(user_id)]
+
+
+def learned_puzzles(user_id: int) -> Select:
+    """Retired ("learned") puzzles: not reported, interval past the threshold."""
+    return select(Puzzle).where(
+        Puzzle.user_id == user_id, Puzzle.reported_at.is_(None), _retired(user_id)
+    )
 
 
 def _pending_lapse() -> ColumnElement[bool]:
@@ -146,7 +187,7 @@ def _progress(
 ) -> SessionProgress:
     first = (
         select(PuzzleAttempt.puzzle_id, func.min(PuzzleAttempt.created_at).label("first_at"))
-        .where(PuzzleAttempt.user_id == user_id)
+        .where(PuzzleAttempt.user_id == user_id, PuzzleAttempt.mode == "session")
         .group_by(PuzzleAttempt.puzzle_id)
         .subquery()
     )
@@ -164,6 +205,7 @@ def _progress(
             .join(first, first.c.puzzle_id == PuzzleAttempt.puzzle_id)
             .where(
                 PuzzleAttempt.user_id == user_id,
+                PuzzleAttempt.mode == "session",
                 PuzzleAttempt.created_at >= today.start,
                 PuzzleAttempt.created_at < today.end,
                 first.c.first_at < today.start,
@@ -181,6 +223,7 @@ def _progress(
         new_per_day=settings.new_per_day,
         due_tomorrow=_count(session, _due_reviews(user_id, tomorrow.end)),
         puzzles_total=_count(session, select(Puzzle).where(*_eligible(user_id))),
+        learned=_count(session, learned_puzzles(user_id)),
     )
 
 
@@ -213,6 +256,92 @@ def daily_session(
     if fallback:
         return Selection(fallback[1], fallback[0], progress)
     return Selection(None, None, progress)
+
+
+# --- Free practice -----------------------------------------------------------------------
+
+# A fail (any mode) this recent makes a puzzle "weak" for practice.
+RECENT_FAIL_DAYS = 30
+
+
+@dataclass(frozen=True)
+class PracticeCandidate:
+    puzzle_id: int
+    attempted: bool  # has a daily-session schedule (puzzle_srs row)
+    lapses: int
+    recent_fails: int  # failed/revealed attempts (any mode) in the last RECENT_FAIL_DAYS
+
+
+def practice_weight(c: PracticeCandidate) -> float:
+    """Relative chance of serving a puzzle in free practice: every eligible puzzle can come
+    up (the "random" part), but weak ones (recent fails, many lapses) much more often."""
+    w = 1.0
+    if c.attempted:
+        w += 1.0
+    w += 2.0 * min(c.lapses, 5)
+    w += 3.0 * min(c.recent_fails, 3)
+    return w
+
+
+def practice_candidates(session: Session, user_id: int, now: datetime) -> list[PracticeCandidate]:
+    """Every eligible puzzle with its weakness signals (also usable for stats)."""
+    fails = (
+        select(PuzzleAttempt.puzzle_id, func.count().label("n"))
+        .where(
+            PuzzleAttempt.user_id == user_id,
+            PuzzleAttempt.result != "correct",
+            PuzzleAttempt.created_at >= now - timedelta(days=RECENT_FAIL_DAYS),
+        )
+        .group_by(PuzzleAttempt.puzzle_id)
+        .subquery()
+    )
+    rows = session.execute(
+        select(Puzzle.id, PuzzleSrs.puzzle_id, PuzzleSrs.lapses, fails.c.n)
+        .outerjoin(PuzzleSrs, PuzzleSrs.puzzle_id == Puzzle.id)
+        .outerjoin(fails, fails.c.puzzle_id == Puzzle.id)
+        .where(*_eligible(user_id))
+        .order_by(Puzzle.id)
+    ).all()
+    return [
+        PracticeCandidate(pid, srs_id is not None, lapses or 0, n or 0)
+        for pid, srs_id, lapses, n in rows
+    ]
+
+
+def pick_practice(
+    candidates: Iterable[PracticeCandidate],
+    exclude_id: int | None = None,
+    rng: random.Random | None = None,
+) -> int | None:
+    """Weighted random pick; never `exclude_id` (the one just shown) unless it's the only one."""
+    pool = list(candidates)
+    if not pool:
+        return None
+    others = [c for c in pool if c.puzzle_id != exclude_id] or pool
+    (chosen,) = (rng or random).choices(others, weights=[practice_weight(c) for c in others])
+    return chosen.puzzle_id
+
+
+def practice_puzzle(
+    session: Session,
+    user_id: int,
+    now: datetime,
+    exclude_id: int | None = None,
+    rng: random.Random | None = None,
+) -> Selection:
+    """A free-practice puzzle (independent of the daily session) plus today's progress."""
+    settings = get_training_settings(session, user_id)
+    progress = _progress(
+        session,
+        user_id,
+        settings,
+        local_day(now, settings.timezone),
+        local_day(now, settings.timezone, 1),
+    )
+    pid = pick_practice(practice_candidates(session, user_id, now), exclude_id, rng)
+    if pid is None:
+        return Selection(None, None, progress)
+    return Selection(session.get_one(Puzzle, pid), "practice", progress)
 
 
 def position_before_prev_move(session: Session, puzzle: Puzzle) -> str | None:
@@ -249,9 +378,12 @@ def record_attempt(
     time_taken_ms: int,
     *,
     had_alternative: bool = False,
+    mode: AttemptMode = "session",
     now: datetime | None = None,
-) -> tuple[PuzzleAttempt, PuzzleSrs]:
-    """Grade and store one attempt, then reschedule the puzzle with FSRS. Does not commit."""
+) -> tuple[PuzzleAttempt, PuzzleSrs | None]:
+    """Grade and store one attempt, then (daily session only) reschedule the puzzle with
+    FSRS. A 'practice' attempt is stored for stats and leaves the schedule alone; the
+    returned SRS row is the unchanged one (None if never scheduled). Does not commit."""
     now = now or datetime.now(UTC)
     cfg = get_settings()
     grade = grade_attempt(
@@ -268,9 +400,13 @@ def record_attempt(
         time_taken_ms=time_taken_ms,
         grade=int(grade),
         had_alternative=had_alternative,
+        mode=mode,
         created_at=now,
     )
     session.add(attempt)
+    if mode == "practice":
+        session.flush()
+        return attempt, session.get(PuzzleSrs, puzzle.id)
     row = update_srs(session, puzzle, lambda prev: review(prev, grade, now))
     session.flush()
     return attempt, row
@@ -297,10 +433,11 @@ def update_srs(
 
 
 def rebuild_srs(session: Session, puzzle_id: int) -> SrsState | None:
-    """The puzzle's schedule replayed from its attempts and repeat-mistake lapses."""
+    """The puzzle's schedule replayed from its daily-session attempts (practice ignored)
+    and repeat-mistake lapses."""
     reviews = session.execute(
         select(PuzzleAttempt.grade, PuzzleAttempt.created_at)
-        .where(PuzzleAttempt.puzzle_id == puzzle_id)
+        .where(PuzzleAttempt.puzzle_id == puzzle_id, PuzzleAttempt.mode == "session")
         .order_by(PuzzleAttempt.created_at, PuzzleAttempt.id)
     ).all()
     lapses = session.scalars(

@@ -3,7 +3,8 @@ import { fetchTrainingSettings, saveTrainingSettings, type TrainingSettings } fr
 
 type Status = 'idle' | 'saving' | 'saved' | 'error'
 
-/** Daily-session settings: new puzzles per day and the timezone that decides "today". */
+/** Daily-session settings: new puzzles per day, the timezone that decides "today", and the
+ * interval (days) past which a puzzle is retired as learned. */
 export function TrainingSettingsForm() {
   const [settings, setSettings] = useState<TrainingSettings | null>(null)
   const [status, setStatus] = useState<Status>('idle')
@@ -59,6 +60,16 @@ export function TrainingSettingsForm() {
             value={settings.timezone}
             onChange={(e) => update({ timezone: e.target.value })}
             placeholder="Europe/London"
+          />
+        </label>{' '}
+        <label>
+          Retire after (days){' '}
+          <input
+            type="number"
+            min={1}
+            max={36500}
+            value={settings.retire_after_days}
+            onChange={(e) => update({ retire_after_days: Number(e.target.value) })}
           />
         </label>{' '}
         <button type="submit" disabled={status === 'saving'}>

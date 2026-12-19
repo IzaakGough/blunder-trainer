@@ -211,6 +211,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/train/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Getpracticepuzzle
+         * @description A free-practice puzzle: any trainable (not reported, not learned) puzzle, weighted
+         *     towards weak ones; never the one just shown unless it's the only one. Record its
+         *     attempt with `mode: "practice"` so the schedule is left alone. Puzzle null = none.
+         */
+        get: operations["getPracticePuzzle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/puzzles/{puzzle_id}/attempts": {
         parameters: {
             query?: never;
@@ -223,7 +245,7 @@ export interface paths {
         /**
          * Recordattempt
          * @description Record one solve attempt ('revealed' = pressed "Show solution", a fail), grade it
-         *     automatically and reschedule the puzzle (FSRS).
+         *     automatically and reschedule the puzzle (FSRS); practice attempts don't reschedule.
          */
         post: operations["recordAttempt"];
         delete?: never;
@@ -297,17 +319,19 @@ export interface components {
             /** Had Alternative */
             had_alternative: boolean;
             /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "session" | "practice";
+            /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            /**
-             * Next Due
-             * Format: date-time
-             */
-            next_due: string;
+            /** Next Due */
+            next_due: string | null;
             /** Interval Days */
-            interval_days: number;
+            interval_days: number | null;
         };
         /** AttemptIn */
         AttemptIn: {
@@ -323,6 +347,12 @@ export interface components {
              * @default false
              */
             had_alternative: boolean;
+            /**
+             * Mode
+             * @default session
+             * @enum {string}
+             */
+            mode: "session" | "practice";
         };
         /** BackfillResponse */
         BackfillResponse: {
@@ -423,7 +453,7 @@ export interface components {
         NextPuzzle: {
             puzzle: components["schemas"]["TrainingPuzzle"] | null;
             /** Kind */
-            kind: ("review" | "new") | null;
+            kind: ("review" | "new" | "practice") | null;
             progress: components["schemas"]["Progress"];
         };
         /**
@@ -478,6 +508,8 @@ export interface components {
             due_tomorrow: number;
             /** Puzzles Total */
             puzzles_total: number;
+            /** Learned */
+            learned: number;
         };
         /** PuzzleReport */
         PuzzleReport: {
@@ -696,6 +728,12 @@ export interface components {
              * @description IANA timezone deciding where 'today' starts
              */
             timezone: string;
+            /**
+             * Retire After Days
+             * @description Retire a puzzle (count it as learned) once its interval exceeds this
+             * @default 120
+             */
+            retire_after_days: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -1066,6 +1104,38 @@ export interface operations {
         };
     };
     getNextPuzzle: {
+        parameters: {
+            query?: {
+                /** @description Puzzle just shown; skipped if possible */
+                exclude?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextPuzzle"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPracticePuzzle: {
         parameters: {
             query?: {
                 /** @description Puzzle just shown; skipped if possible */

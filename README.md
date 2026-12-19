@@ -21,7 +21,8 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
                0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts,
                0006 = FSRS state + grades, 0007 = puzzle lines + attempts' had_alternative,
-               0008 = puzzle reports, 0009 = puzzle dedup + occurrences)
+               0008 = puzzle reports, 0009 = puzzle dedup + occurrences,
+               0010 = attempt mode (session/practice) + retirement threshold)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
@@ -231,6 +232,19 @@ ids, so their history survives). `GET /api/train/next?exclude={id}` serves unatt
 puzzles first (newest game first), then a random one other than the one just shown; the
 selection lives in `app.training.select_next_puzzle` so a spaced-repetition session can
 replace it.
+
+**Free practice** (the *Free practice* button on the Train page, any time, or on the
+session-done screen) keeps serving puzzles from `GET /api/train/practice?exclude={id}`: any
+trainable puzzle, chosen at random but weighted towards weak ones (lapses, fails in the last
+30 days; `app.training.practice_weight`), never the one just shown. Its attempts are stored
+with `mode = 'practice'` (graded, for stats) but never change the schedule, don't count as
+introducing a new puzzle or as a review done today, and are ignored when a schedule is
+rebuilt (`app.training.rebuild_srs`).
+
+**Retirement:** once a puzzle's current interval (`due - last_review`) exceeds
+`retire_after_days` (training settings, default 120) it is **learned**: it leaves the daily
+session and free practice, and the Train page shows the learned count. Lowering the setting
+retires more puzzles immediately; raising it brings them back.
 
 ## Tests and checks
 

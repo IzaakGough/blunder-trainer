@@ -112,9 +112,12 @@ def detect_for_game(
 
 
 def _is_repeat(session: Session, puzzle_id: int, game: Game) -> bool:
-    """Was `game` played after my first attempt at the puzzle?"""
+    """Was `game` played after my first daily-session attempt at the puzzle? (Free
+    practice doesn't schedule a puzzle, so it can't make a repeat mistake a lapse.)"""
     first = session.scalar(
-        select(func.min(PuzzleAttempt.created_at)).where(PuzzleAttempt.puzzle_id == puzzle_id)
+        select(func.min(PuzzleAttempt.created_at)).where(
+            PuzzleAttempt.puzzle_id == puzzle_id, PuzzleAttempt.mode == "session"
+        )
     )
     return first is not None and game.played_at > first
 

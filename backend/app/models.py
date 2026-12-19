@@ -250,8 +250,10 @@ class PuzzleAttempt(UserOwnedMixin, Base):
 
     `result`: 'correct' (solved), 'failed' (wrong move) or 'revealed' (pressed
     "Show solution", which counts as a fail). `grade`: the automatic FSRS rating
-    (app.srs.Grade, 1 Again .. 4 Easy) the schedule was updated with; replaying attempts'
-    (grade, created_at) in order rebuilds `puzzle_srs` (app.srs.replay).
+    (app.srs.Grade, 1 Again .. 4 Easy). `mode`: 'session' (daily session: the schedule was
+    updated with the grade) or 'practice' (free practice: stored for stats only, the
+    schedule is untouched). Replaying session attempts' (grade, created_at) in order
+    rebuilds `puzzle_srs` (app.training.replay_puzzle).
     ON DELETE CASCADE from puzzles: when a detector re-run stops producing a puzzle, its
     attempt history goes with it (ids are stable across re-runs, so puzzles that are still
     detected keep their history).
@@ -264,6 +266,7 @@ class PuzzleAttempt(UserOwnedMixin, Base):
         ),
         CheckConstraint("time_taken_ms >= 0", name="puzzle_attempts_time_taken"),
         CheckConstraint("grade BETWEEN 1 AND 4", name="puzzle_attempts_grade"),
+        CheckConstraint("mode IN ('session', 'practice')", name="puzzle_attempts_mode"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -273,6 +276,7 @@ class PuzzleAttempt(UserOwnedMixin, Base):
     grade: Mapped[int] = mapped_column(SmallInteger)
     # Played a stored "also winning" move at some step ("good, but there's a better one").
     had_alternative: Mapped[bool] = mapped_column(default=False, server_default="false")
+    mode: Mapped[str] = mapped_column(String(10), default="session", server_default="session")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
@@ -309,6 +313,7 @@ class TrainingSettings(UserOwnedMixin, Base):
     __table_args__ = (
         UniqueConstraint("user_id"),
         CheckConstraint("new_per_day >= 0", name="training_settings_new_per_day"),
+        CheckConstraint("retire_after_days >= 1", name="training_settings_retire_after_days"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -316,3 +321,6 @@ class TrainingSettings(UserOwnedMixin, Base):
     new_per_day: Mapped[int] = mapped_column(default=10)
     # IANA zone that decides where "today" starts and ends.
     timezone: Mapped[str] = mapped_column(String(64), default="Europe/London")
+    # A puzzle whose current SRS interval exceeds this many days is retired ("learned"):
+    # it leaves the daily session and free practice.
+    retire_after_days: Mapped[int] = mapped_column(default=120, server_default="120")

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reportPuzzle } from './api/puzzles'
 import {
   fetchNextPuzzle,
+  fetchPracticePuzzle,
   recordAttempt,
   type Attempt,
   type NextPuzzle,
@@ -17,6 +18,7 @@ import { applyUci } from './train/solve'
 vi.mock('./api/train', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/train')>()),
   fetchNextPuzzle: vi.fn(),
+  fetchPracticePuzzle: vi.fn(),
   recordAttempt: vi.fn(),
 }))
 vi.mock('./api/puzzles', async (importOriginal) => ({
@@ -41,6 +43,7 @@ vi.mock('react-chessboard', () => ({
 }))
 
 const mockNext = vi.mocked(fetchNextPuzzle)
+const mockPractice = vi.mocked(fetchPracticePuzzle)
 const mockRecord = vi.mocked(recordAttempt)
 const mockReport = vi.mocked(reportPuzzle)
 
@@ -87,6 +90,7 @@ const progress: SessionProgress = {
   new_per_day: 10,
   due_tomorrow: 4,
   puzzles_total: 40,
+  learned: 5,
 }
 const next = (p: TrainingPuzzle | null, extra: Partial<SessionProgress> = {}): NextPuzzle => ({
   puzzle: p,
@@ -100,6 +104,7 @@ const saved = (result: Attempt['result']): Attempt => ({
   time_taken_ms: 1000,
   grade: result === 'correct' ? 'easy' : 'again',
   had_alternative: false,
+  mode: 'session',
   created_at: new Date().toISOString(),
   next_due: new Date(Date.now() + 4 * 86_400_000).toISOString(),
   interval_days: 4,
@@ -121,6 +126,7 @@ describe('TrainPage', () => {
   beforeEach(() => {
     board = undefined as unknown as BoardOptions
     mockNext.mockReset().mockResolvedValue(next(puzzle))
+    mockPractice.mockReset()
     mockRecord.mockReset().mockImplementation(async (_id, result) => saved(result))
     mockReport.mockReset().mockImplementation(async (id, reason) => ({
       puzzle_id: id,
@@ -138,7 +144,9 @@ describe('TrainPage', () => {
     expect(board.boardOrientation).toBe('white')
     expect(board.position).toBe(FEN)
     expect(board.arrows).toEqual([])
-    expect(screen.getByLabelText('Session progress')).toHaveTextContent('Reviews 3/8 · New 2/10')
+    expect(screen.getByLabelText('Session progress')).toHaveTextContent(
+      'Reviews 3/8 · New 2/10 · Learned 5',
+    )
   })
 
   it('a correct move solves it and reveals the game move, arrows, type and link', async () => {
@@ -161,7 +169,7 @@ describe('TrainPage', () => {
     ])
     expect(board.allowDragging).toBe(false)
     expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
-      hadAlternative: false,
+      hadAlternative: false, mode: 'session',
     })
     expect(await screen.findByText('See again in 4 days')).toBeInTheDocument()
   })
@@ -211,7 +219,7 @@ describe('TrainPage', () => {
     expect(mockRecord).not.toHaveBeenCalled()
     drop('b2', 'b3')
     expect(await screen.findByText('✗ Not the best move.')).toBeInTheDocument()
-    expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number), { hadAlternative: false })
+    expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number), { hadAlternative: false, mode: 'session' })
   })
 
   it('show solution counts as a fail and reveals', async () => {
@@ -220,7 +228,7 @@ describe('TrainPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show solution' }))
     expect(screen.getByText('Solution shown.')).toBeInTheDocument()
     expect(screen.getByText('Missed opportunity')).toBeInTheDocument()
-    expect(mockRecord).toHaveBeenCalledWith(7, 'revealed', expect.any(Number), { hadAlternative: false })
+    expect(mockRecord).toHaveBeenCalledWith(7, 'revealed', expect.any(Number), { hadAlternative: false, mode: 'session' })
   })
 
   it('Enter loads the next puzzle once solved', async () => {
@@ -309,7 +317,7 @@ describe('TrainPage', () => {
   })
 
   it('says when there are no puzzles', async () => {
-    mockNext.mockResolvedValue(next(null, { puzzles_total: 0 }))
+    mockNext.mockResolvedValue(next(null, { puzzles_total: 0, learned: 0 }))
     render(<TrainPage />)
     expect(await screen.findByText(/No puzzles yet/)).toBeInTheDocument()
   })
@@ -322,6 +330,62 @@ describe('TrainPage', () => {
       screen.getByText(/You trained 18 puzzles today\. Tomorrow: 4 reviews due \+ up to 10 new\./),
     ).toBeInTheDocument()
     expect(screen.getByText(/Free practice/)).toBeInTheDocument()
+  })
+
+  it('free practice from the session-done screen records practice attempts', async () => {
+    mockNext.mockResolvedValue(next(null, { learned: 1 }))
+    mockPractice.mockResolvedValue({ ...next(puzzle, { learned: 1 }), kind: 'practice' })
+    mockRecord.mockImplementation(async (_id, result) => ({
+      ...saved(result),
+      mode: 'practice',
+    }))
+    render(<TrainPage />)
+    expect(await screen.findByLabelText('Learned')).toHaveTextContent('Learned: 1 puzzle')
+    await userEvent.click(screen.getByRole('button', { name: 'Free practice' }))
+    await ready()
+    expect(mockPractice).toHaveBeenCalledWith(undefined)
+    expect(screen.getByLabelText('Session progress')).toHaveTextContent(
+      "Free practice (doesn't change your schedule) · Learned 1",
+    )
+    drop('h5', 'f7')
+    expect(await screen.findByText('Practice: schedule unchanged')).toBeInTheDocument()
+    expect(screen.queryByText(/See again/)).not.toBeInTheDocument()
+    expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
+      hadAlternative: false,
+      mode: 'practice',
+    })
+    // Next keeps practising and excludes the puzzle just shown.
+    await userEvent.click(screen.getByRole('button', { name: 'Next puzzle' }))
+    await waitFor(() => expect(mockPractice).toHaveBeenLastCalledWith(7))
+    expect(mockNext).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggles free practice from the Train page at any time, and back', async () => {
+    mockPractice.mockResolvedValue({ ...next({ ...puzzle, id: 9 }), kind: 'practice' })
+    render(<TrainPage />)
+    await ready()
+    await userEvent.click(screen.getByRole('button', { name: 'Free practice' }))
+    await waitFor(() => expect(mockPractice).toHaveBeenCalledWith(7))
+    await ready()
+    await userEvent.click(screen.getByRole('button', { name: 'Show solution' }))
+    expect(mockRecord).toHaveBeenCalledWith(9, 'revealed', expect.any(Number), {
+      hadAlternative: false,
+      mode: 'practice',
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Back to daily session' }))
+    await waitFor(() => expect(mockNext).toHaveBeenLastCalledWith(9))
+    await ready()
+    expect(screen.getByLabelText('Session progress')).toHaveTextContent('Reviews 3/8')
+  })
+
+  it('says when there is nothing to practise (all learned)', async () => {
+    mockNext.mockResolvedValue(next(null, { puzzles_total: 0, learned: 3 }))
+    mockPractice.mockResolvedValue(next(null, { puzzles_total: 0, learned: 3 }))
+    render(<TrainPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Free practice' }))
+    expect(await screen.findByText(/Nothing to practise/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Back to daily session' }))
+    expect(await screen.findByText("Today's session is done")).toBeInTheDocument()
   })
 
   it('does not show the next due date if saving failed', async () => {
@@ -378,7 +442,7 @@ describe('TrainPage multi-move lines', () => {
     expect(await screen.findByText('✓ Correct!')).toBeInTheDocument()
     expect(screen.getByText(/^Line:/)).toHaveTextContent('Line: 4. Rd8+ Rxd8 5. Rxd8#')
     expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
-      hadAlternative: false,
+      hadAlternative: false, mode: 'session',
     })
   })
 
@@ -396,6 +460,7 @@ describe('TrainPage multi-move lines', () => {
     await screen.findByText('✓ Correct!')
     expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number), {
       hadAlternative: true,
+      mode: 'session',
     })
   })
 
@@ -406,7 +471,7 @@ describe('TrainPage multi-move lines', () => {
     drop('h2', 'h3')
     expect(await screen.findByText('✗ Not the best move.')).toBeInTheDocument()
     expect(mockRecord).toHaveBeenCalledWith(7, 'failed', expect.any(Number), {
-      hadAlternative: false,
+      hadAlternative: false, mode: 'session',
     })
   })
 
@@ -426,7 +491,7 @@ describe('TrainPage multi-move lines', () => {
 
 describe('App navigation', () => {
   beforeEach(() => {
-    mockNext.mockReset().mockResolvedValue(next(null, { puzzles_total: 0 }))
+    mockNext.mockReset().mockResolvedValue(next(null, { puzzles_total: 0, learned: 0 }))
   })
 
   it('links Games and Train (not Review) and renders the Train page', async () => {

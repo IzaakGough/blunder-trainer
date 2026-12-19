@@ -3,9 +3,11 @@ import { Chessboard } from 'react-chessboard'
 import { uciSquares, type PuzzleReport, type PuzzleType } from './api/puzzles'
 import {
   fetchNextPuzzle,
+  fetchPracticePuzzle,
   formatDueIn,
   recordAttempt,
   type Attempt,
+  type AttemptMode,
   type SessionProgress,
   type TrainingPuzzle,
 } from './api/train'
@@ -42,8 +44,10 @@ const ALSO_GOOD = "Good move, but there's a better one. Try again."
 /** The puzzle's verified line (UCI), else the engine PV from the analysis. */
 const solutionLine = (p: TrainingPuzzle) => (p.line?.length ? p.line.map((s) => s.uci) : p.best_line)
 
-/** Train: today's spaced-repetition session (due reviews, then new puzzles). */
+/** Train: today's spaced-repetition session (due reviews, then new puzzles), or free
+ * practice (any trainable puzzle, weak ones more often; the schedule is left alone). */
 export function TrainPage() {
+  const [mode, setMode] = useState<AttemptMode>('session')
   const [puzzle, setPuzzle] = useState<TrainingPuzzle | null | undefined>(undefined)
   const [progress, setProgress] = useState<SessionProgress | null>(null)
   const [saved, setSaved] = useState<Attempt | null>(null)
@@ -56,9 +60,9 @@ export function TrainPage() {
   const [reported, setReported] = useState<PuzzleReport | null>(null)
   const loadSeq = useRef(0)
 
-  const request = useCallback((exclude?: number) => {
+  const request = useCallback((mode: AttemptMode, exclude?: number) => {
     const seq = ++loadSeq.current
-    fetchNextPuzzle(exclude)
+    ;(mode === 'practice' ? fetchPracticePuzzle : fetchNextPuzzle)(exclude)
       .then((next) => {
         if (seq !== loadSeq.current) return
         setPuzzle(next.puzzle)
@@ -69,7 +73,7 @@ export function TrainPage() {
   }, [])
 
   useEffect(() => {
-    request()
+    request('session')
     const seqRef = loadSeq
     return () => {
       seqRef.current++ // ignore in-flight responses after unmount
@@ -114,11 +118,12 @@ export function TrainPage() {
       const id = puzzle.id
       recordAttempt(id, next.result, timeTakenMs(next) ?? 0, {
         hadAlternative: next.hadAlternative,
+        mode,
       })
         .then((a) => setSaved((cur) => (a.puzzle_id === id ? a : cur)))
         .catch(() => setSaveError(true))
     },
-    [puzzle, timeline],
+    [puzzle, timeline, mode],
   )
 
   // After a correct move in a multi-move line, play the opponent's stored reply.
@@ -165,17 +170,24 @@ export function TrainPage() {
     setAutoplay(true)
   }
 
-  const next = useCallback(() => {
-    setPuzzle(undefined)
-    setSolve(null)
-    setSaved(null)
-    setSaveError(false)
-    setLoadError(false)
-    setNotice(null)
-    setAutoplay(false)
-    setReported(null)
-    request(puzzle?.id)
-  }, [request, puzzle])
+  /** Load the next puzzle in `nextMode` (switching mode drops the current puzzle). */
+  const load = useCallback(
+    (nextMode: AttemptMode) => {
+      setMode(nextMode)
+      setPuzzle(undefined)
+      setSolve(null)
+      setSaved(null)
+      setSaveError(false)
+      setLoadError(false)
+      setNotice(null)
+      setAutoplay(false)
+      setReported(null)
+      request(nextMode, puzzle?.id ?? undefined)
+    },
+    [request, puzzle],
+  )
+  const next = useCallback(() => load(mode), [load, mode])
+  const switchMode = () => load(mode === 'practice' ? 'session' : 'practice')
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -201,10 +213,20 @@ export function TrainPage() {
   if (loadError) return <p className="error">Could not load a puzzle.</p>
   if (puzzle === undefined) return <p>Loading…</p>
   if (puzzle === null) {
-    if (!progress?.puzzles_total) {
+    if (!progress?.puzzles_total && !progress?.learned) {
       return <p>No puzzles yet: import and analyse some games first.</p>
     }
-    return <SessionDone progress={progress} />
+    if (mode === 'practice') {
+      return (
+        <section className="train session-done" aria-label="Train">
+          <p>Nothing to practise: every puzzle is learned.</p>
+          <button type="button" onClick={switchMode}>
+            Back to daily session
+          </button>
+        </section>
+      )
+    }
+    return <SessionDone progress={progress} onPractice={switchMode} />
   }
   if (!timeline) return null
 
@@ -224,7 +246,12 @@ export function TrainPage() {
 
   return (
     <section className="train" aria-label="Train">
-      {progress && <ProgressLine progress={progress} />}
+      <div className="train-header">
+        {progress && <ProgressLine progress={progress} mode={mode} />}
+        <button type="button" className="mode-toggle" onClick={switchMode}>
+          {mode === 'practice' ? 'Back to daily session' : 'Free practice'}
+        </button>
+      </div>
       <p className="caption">
         vs. {puzzle.opponent_name} · {formatTimeControl(puzzle.time_control)} ·{' '}
         {relativeDate(puzzle.played_at)}
@@ -284,16 +311,25 @@ const RESULT_TEXT = {
   revealed: 'Solution shown.',
 } as const
 
-/** "Reviews 3/8 · New 2/10" */
-function ProgressLine({ progress: p }: { progress: SessionProgress }) {
+/** "Reviews 3/8 · New 2/10 · Learned 5", or "Free practice · … · Learned 5" */
+function ProgressLine({ progress: p, mode }: { progress: SessionProgress; mode: AttemptMode }) {
   return (
     <p className="session-progress" aria-label="Session progress">
-      Reviews {p.reviews_done}/{p.reviews_total} · New {p.new_done}/{p.new_total}
+      {mode === 'practice'
+        ? "Free practice (doesn't change your schedule)"
+        : `Reviews ${p.reviews_done}/${p.reviews_total} · New ${p.new_done}/${p.new_total}`}{' '}
+      · Learned {p.learned}
     </p>
   )
 }
 
-function SessionDone({ progress: p }: { progress: SessionProgress }) {
+function SessionDone({
+  progress: p,
+  onPractice,
+}: {
+  progress: SessionProgress
+  onPractice: () => void
+}) {
   const reviews = p.reviews_done + p.new_done
   return (
     <section className="train session-done" aria-label="Train">
@@ -305,8 +341,15 @@ function SessionDone({ progress: p }: { progress: SessionProgress }) {
         Tomorrow: {p.due_tomorrow} review{p.due_tomorrow === 1 ? '' : 's'} due
         {p.new_per_day > 0 ? ` + up to ${p.new_per_day} new` : ''}.
       </p>
-      {/* #10: free practice (attempts that don't change the schedule) goes here. */}
-      <p className="muted">Free practice is coming soon.</p>
+      <p aria-label="Learned">
+        Learned: {p.learned} puzzle{p.learned === 1 ? '' : 's'} (retired from reviews).
+      </p>
+      <p>
+        <button type="button" onClick={onPractice} autoFocus>
+          Free practice
+        </button>{' '}
+        <span className="muted">Keep solving; it won't change your schedule.</span>
+      </p>
     </section>
   )
 }
@@ -372,7 +415,10 @@ function RevealPanel({
         · <a href={p.lichess_url}>View move on Lichess</a>
       </p>
       {p.miss_count > 1 && <MissHistory puzzle={p} />}
-      {saved && !reported && (
+      {saved && !reported && saved.mode === 'practice' && (
+        <p className="next-due">Practice: schedule unchanged</p>
+      )}
+      {saved && !reported && saved.mode !== 'practice' && saved.next_due && (
         <p className="next-due">See again {formatDueIn(saved.next_due)}</p>
       )}
       <button type="button" onClick={onNext} autoFocus>

@@ -65,6 +65,12 @@ def update_settings(
 class TrainingSettingsBody(BaseModel):
     new_per_day: int = Field(ge=0, le=500, description="New puzzles introduced per day")
     timezone: str = Field(description="IANA timezone deciding where 'today' starts")
+    retire_after_days: int = Field(
+        default=120,
+        ge=1,
+        le=36500,
+        description="Retire a puzzle (count it as learned) once its interval exceeds this",
+    )
 
     @field_validator("timezone")
     @classmethod
@@ -81,7 +87,9 @@ def _timezones() -> set[str]:
 
 def _read_training(session: Session, user_id: int) -> TrainingSettingsBody:
     s = get_training_settings(session, user_id)
-    return TrainingSettingsBody(new_per_day=s.new_per_day, timezone=s.timezone)
+    return TrainingSettingsBody(
+        new_per_day=s.new_per_day, timezone=s.timezone, retire_after_days=s.retire_after_days
+    )
 
 
 @router.get("/training", response_model=TrainingSettingsBody, name="getTrainingSettings")
@@ -96,6 +104,7 @@ def update_training(
     s = get_training_settings(session, DEFAULT_USER_ID)
     s.new_per_day = body.new_per_day
     s.timezone = body.timezone
+    s.retire_after_days = body.retire_after_days
     session.add(s)
     session.commit()
     return _read_training(session, DEFAULT_USER_ID)
