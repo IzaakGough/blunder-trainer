@@ -166,12 +166,16 @@ class PlyAnalysis(UserOwnedMixin, Base):
 
 
 class Puzzle(UserOwnedMixin, Base):
-    """A puzzle found by the detector (app/detector.py) in one of my games.
+    """A puzzle found by the detector (app/detector.py) in my games: one per mistake.
 
-    Keyed on (game_id, ply): re-running the detector UPSERTS on that key, so a puzzle's `id`
-    is stable across re-runs and future rows referencing it (SRS state, attempts) survive.
-    Puzzles the current detector no longer produces for a game are deleted.
-    Win% values are from my POV, 0..100.
+    Deduplicated on `dedup_key` (normalised position + best move, app/dedup.py): the same
+    mistake in several games is ONE puzzle with several `PuzzleOccurrence`s. Re-running the
+    detector keeps ids stable (and so attempts / SRS state); a puzzle is deleted only when
+    it has no occurrences left.
+
+    The display fields (game_id, ply, fen, played move, win%, line, ...) are a copy of the
+    detector output for the CANONICAL occurrence: the one from the most recently played game
+    (the freshest instance of the mistake). Win% values are from my POV, 0..100.
 
     Reports (#12): `reported_at` set = I flagged it as a bad puzzle (optional short
     `report_reason`); it is hidden from every training queue (app.training._eligible) until
@@ -181,7 +185,7 @@ class Puzzle(UserOwnedMixin, Base):
 
     __tablename__ = "puzzles"
     __table_args__ = (
-        UniqueConstraint("game_id", "ply"),
+        UniqueConstraint("user_id", "dedup_key"),
         CheckConstraint("type IN ('blunder', 'missed_opportunity')", name="puzzles_type"),
     )
 
@@ -211,8 +215,34 @@ class Puzzle(UserOwnedMixin, Base):
     line_version: Mapped[int | None]
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     report_reason: Mapped[str | None] = mapped_column(String(500))
+    dedup_key: Mapped[str] = mapped_column(String(120))  # app.dedup.dedup_key(fen, best move)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PuzzleOccurrence(UserOwnedMixin, Base):
+    """One game (and ply) where I made a puzzle's mistake. Unique per (game, ply).
+
+    `caused_lapse`: this occurrence was found in a game played after I first attempted the
+    puzzle, so it made the puzzle due immediately and counted as an SRS lapse at
+    `created_at` (a lapse event: app.srs.replay takes these times alongside attempts).
+    Win% values are from my POV for this occurrence.
+    """
+
+    __tablename__ = "puzzle_occurrences"
+    __table_args__ = (UniqueConstraint("game_id", "ply"),)
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    puzzle_id: Mapped[int] = mapped_column(ForeignKey("puzzles.id", ondelete="CASCADE"), index=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"))
+    ply: Mapped[int]
+    played_move_uci: Mapped[str] = mapped_column(String(5))
+    played_move_san: Mapped[str] = mapped_column(String(10))
+    win_before: Mapped[float] = mapped_column(Float)
+    win_after_played: Mapped[float] = mapped_column(Float)
+    win_after_best: Mapped[float] = mapped_column(Float)
+    caused_lapse: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PuzzleAttempt(UserOwnedMixin, Base):
@@ -251,7 +281,8 @@ class PuzzleAttempt(UserOwnedMixin, Base):
 class PuzzleSrs(UserOwnedMixin, Base):
     """FSRS state of a puzzle I have attempted (no row = a new puzzle). See app/srs.py.
 
-    Derived data: rebuildable from `puzzle_attempts` (app.srs.replay). `state` is
+    Derived data: rebuildable from `puzzle_attempts` plus the repeat-mistake lapses
+    recorded on `puzzle_occurrences.caused_lapse` (app.training.rebuild_srs). `state` is
     fsrs.State (1 learning, 2 review, 3 relearning); `due` is when it next enters the
     daily session; `lapses` counts Again grades after the first attempt.
     """

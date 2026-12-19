@@ -311,6 +311,27 @@ function SessionDone({ progress: p }: { progress: SessionProgress }) {
   )
 }
 
+/** "You've missed this N times" with a link to each game at that move (most recent first). */
+function MissHistory({ puzzle: p }: { puzzle: TrainingPuzzle }) {
+  return (
+    <div className="misses" aria-label="Missed in games">
+      <p>
+        <strong>You've missed this {p.miss_count} times</strong>
+      </p>
+      <ul>
+        {p.occurrences.map((o) => (
+          <li key={`${o.game_id}-${o.ply}`}>
+            <a href={o.lichess_url}>
+              {relativeDate(o.played_at)} vs. {o.opponent_name}
+            </a>
+            : {o.played_move_san}?{o.caused_lapse ? ' (after training it)' : ''}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function RevealPanel({
   puzzle: p,
   solve,
@@ -340,7 +361,8 @@ function RevealPanel({
         </p>
       )}
       <p>
-        In the game you played <strong>{p.played_move_san}?</strong> (win% {winPct(p.win_before)} →{' '}
+        In {p.miss_count > 1 ? 'your latest game' : 'the game'} you played{' '}
+        <strong>{p.played_move_san}?</strong> (win% {winPct(p.win_before)} →{' '}
         {winPct(p.win_after_played)})
       </p>
       <p>
@@ -349,6 +371,7 @@ function RevealPanel({
         </span>{' '}
         · <a href={p.lichess_url}>View move on Lichess</a>
       </p>
+      {p.miss_count > 1 && <MissHistory puzzle={p} />}
       {saved && !reported && (
         <p className="next-due">See again {formatDueIn(saved.next_due)}</p>
       )}

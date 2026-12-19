@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.detector import DETECTOR_VERSION
-from app.models import DEFAULT_USER_ID, Game, Puzzle
+from app.models import DEFAULT_USER_ID, Game, Puzzle, PuzzleOccurrence
 from app.srs import Grade, interval_days
 from app.training import (
     SessionProgress,
@@ -27,6 +27,23 @@ class LineStep(BaseModel):
     san: str
     # My plies only: other moves that also clearly win here ("good, but there's a better one").
     alternatives: list[str] = []
+
+
+class Occurrence(BaseModel):
+    """One game where I made this puzzle's mistake."""
+
+    game_id: int
+    ply: int
+    played_move_uci: str
+    played_move_san: str
+    win_before: float
+    win_after_played: float
+    win_after_best: float
+    caused_lapse: bool  # found after I had already trained the puzzle (a repeat mistake)
+    created_at: datetime
+    lichess_url: str  # the game at this ply
+    played_at: datetime
+    opponent_name: str
 
 
 class PuzzleSummary(BaseModel):
@@ -59,6 +76,10 @@ class PuzzleSummary(BaseModel):
     played_at: datetime
     opponent_name: str
     time_control: str
+    # Every game where I made this mistake, most recent first. The puzzle's own game, ply
+    # and played move are the first (most recent) one's. miss_count = len(occurrences).
+    miss_count: int
+    occurrences: list[Occurrence]
 
 
 class PuzzlesPage(BaseModel):
@@ -92,11 +113,40 @@ def list_puzzles(
         .limit(limit)
         .offset(offset)
     ).all()
-    items = [_summary(p, g) for p, g in rows]
+    occurrences = _occurrences(session, [p.id for p, _ in rows])
+    items = [_summary(p, g, occurrences.get(p.id, [])) for p, g in rows]
     return PuzzlesPage(total=total, detector_version=DETECTOR_VERSION, items=items)
 
 
-def _summary(p: Puzzle, g: Game) -> PuzzleSummary:
+def _occurrences(session: Session, puzzle_ids: list[int]) -> dict[int, list[Occurrence]]:
+    rows = session.execute(
+        select(PuzzleOccurrence, Game)
+        .join(Game, Game.id == PuzzleOccurrence.game_id)
+        .where(PuzzleOccurrence.puzzle_id.in_(puzzle_ids))
+        .order_by(Game.played_at.desc(), Game.id.desc(), PuzzleOccurrence.ply.desc())
+    ).all()
+    out: dict[int, list[Occurrence]] = {}
+    for o, g in rows:
+        out.setdefault(o.puzzle_id, []).append(
+            Occurrence(
+                game_id=o.game_id,
+                ply=o.ply,
+                played_move_uci=o.played_move_uci,
+                played_move_san=o.played_move_san,
+                win_before=o.win_before,
+                win_after_played=o.win_after_played,
+                win_after_best=o.win_after_best,
+                caused_lapse=o.caused_lapse,
+                created_at=o.created_at,
+                lichess_url=f"{g.url}#{o.ply}",
+                played_at=g.played_at,
+                opponent_name=g.opponent_name,
+            )
+        )
+    return out
+
+
+def _summary(p: Puzzle, g: Game, occurrences: list[Occurrence]) -> PuzzleSummary:
     return PuzzleSummary(
         id=p.id,
         game_id=p.game_id,
@@ -124,6 +174,8 @@ def _summary(p: Puzzle, g: Game) -> PuzzleSummary:
         played_at=g.played_at,
         opponent_name=g.opponent_name,
         time_control=g.time_control,
+        miss_count=len(occurrences),
+        occurrences=occurrences,
     )
 
 
@@ -164,7 +216,9 @@ def get_next_puzzle(
     game = session.get_one(Game, sel.puzzle.game_id)
     return NextPuzzle(
         puzzle=TrainingPuzzle(
-            **_summary(sel.puzzle, game).model_dump(),
+            **_summary(
+                sel.puzzle, game, _occurrences(session, [sel.puzzle.id]).get(sel.puzzle.id, [])
+            ).model_dump(),
             prev_fen=position_before_prev_move(session, sel.puzzle),
         ),
         kind=sel.kind,

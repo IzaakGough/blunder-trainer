@@ -1099,6 +1099,77 @@
         ],
         "title": "NextPuzzle"
       },
+      "Occurrence": {
+        "properties": {
+          "game_id": {
+            "type": "integer",
+            "title": "Game Id"
+          },
+          "ply": {
+            "type": "integer",
+            "title": "Ply"
+          },
+          "played_move_uci": {
+            "type": "string",
+            "title": "Played Move Uci"
+          },
+          "played_move_san": {
+            "type": "string",
+            "title": "Played Move San"
+          },
+          "win_before": {
+            "type": "number",
+            "title": "Win Before"
+          },
+          "win_after_played": {
+            "type": "number",
+            "title": "Win After Played"
+          },
+          "win_after_best": {
+            "type": "number",
+            "title": "Win After Best"
+          },
+          "caused_lapse": {
+            "type": "boolean",
+            "title": "Caused Lapse"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "lichess_url": {
+            "type": "string",
+            "title": "Lichess Url"
+          },
+          "played_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Played At"
+          },
+          "opponent_name": {
+            "type": "string",
+            "title": "Opponent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "game_id",
+          "ply",
+          "played_move_uci",
+          "played_move_san",
+          "win_before",
+          "win_after_played",
+          "win_after_best",
+          "caused_lapse",
+          "created_at",
+          "lichess_url",
+          "played_at",
+          "opponent_name"
+        ],
+        "title": "Occurrence",
+        "description": "One game where I made this puzzle's mistake."
+      },
       "Progress": {
         "properties": {
           "reviews_done": {
@@ -1337,6 +1408,17 @@
           "time_control": {
             "type": "string",
             "title": "Time Control"
+          },
+          "miss_count": {
+            "type": "integer",
+            "title": "Miss Count"
+          },
+          "occurrences": {
+            "items": {
+              "$ref": "#/components/schemas/Occurrence"
+            },
+            "type": "array",
+            "title": "Occurrences"
           }
         },
         "type": "object",
@@ -1366,7 +1448,9 @@
           "lichess_url",
           "played_at",
           "opponent_name",
-          "time_control"
+          "time_control",
+          "miss_count",
+          "occurrences"
         ],
         "title": "PuzzleSummary"
       },
@@ -1680,6 +1764,17 @@
             "type": "string",
             "title": "Time Control"
           },
+          "miss_count": {
+            "type": "integer",
+            "title": "Miss Count"
+          },
+          "occurrences": {
+            "items": {
+              "$ref": "#/components/schemas/Occurrence"
+            },
+            "type": "array",
+            "title": "Occurrences"
+          },
           "prev_fen": {
             "anyOf": [
               {
@@ -1720,6 +1815,8 @@
           "played_at",
           "opponent_name",
           "time_control",
+          "miss_count",
+          "occurrences",
           "prev_fen"
         ],
         "title": "TrainingPuzzle"

@@ -46,6 +46,8 @@ const puzzle: PuzzleSummary = {
   played_at: '2026-12-11T14:40:00Z',
   opponent_name: 'Opponent_A',
   time_control: '180+2',
+  miss_count: 1,
+  occurrences: [],
 }
 
 describe('ReviewPage', () => {

@@ -1,7 +1,8 @@
 """Spaced repetition: automatic grading and FSRS scheduling (pure; no database).
 
-A puzzle's schedule is a pure function of its attempts (grade + time, in order), so it
-can always be rebuilt with `replay`. Scheduling is deterministic: no fuzzing, and no
+A puzzle's schedule is a pure function of its attempts (grade + time, in order) and its
+repeat-mistake lapses (a new occurrence in a later game, see app.puzzles), so it can always
+be rebuilt with `replay`. Scheduling is deterministic: no fuzzing, and no
 intra-day learning steps (everything is scheduled in whole days, which suits a daily
 session: a failed puzzle comes back tomorrow, not in ten minutes).
 """
@@ -9,7 +10,7 @@ session: a failed puzzle comes back tomorrow, not in ten minutes).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import IntEnum
 from typing import Protocol
@@ -94,16 +95,38 @@ def review(prev: SrsState | None, grade: Grade, at: datetime) -> SrsState:
     )
 
 
+def lapse(prev: SrsState | None, at: datetime) -> SrsState:
+    """I made this mistake again in a game: due now (unless already overdue) and one more
+    lapse.
+
+    The memory model (state, stability, difficulty) is left to the next review, which then
+    counts as an early review. `prev` None (never reviewed) starts a learning card.
+    """
+    if prev is None:
+        return SrsState(int(State.Learning), None, None, at, None, 0, 1)
+    return replace(prev, due=min(prev.due, at), lapses=prev.lapses + 1)
+
+
 class PuzzleSrsLike(Protocol):
     due: datetime
     last_review: datetime | None
 
 
-def replay(reviews: Iterable[tuple[Grade | int, datetime]]) -> SrsState | None:
-    """Rebuild a schedule from (grade, time) pairs in chronological order."""
+def replay(
+    reviews: Iterable[tuple[Grade | int, datetime]], lapses: Iterable[datetime] = ()
+) -> SrsState | None:
+    """Rebuild a schedule from (grade, time) reviews and repeat-mistake lapse times.
+
+    Events are applied in time order (a review before a lapse at the same instant).
+    """
+    events: list[tuple[datetime, int, Grade | None]] = [
+        (at, 0, Grade(grade)) for grade, at in reviews
+    ]
+    events += [(at, 1, None) for at in lapses]
+    events.sort(key=lambda e: (e[0], e[1]))
     state: SrsState | None = None
-    for grade, at in reviews:
-        state = review(state, Grade(grade), at)
+    for at, _, grade in events:
+        state = lapse(state, at) if grade is None else review(state, grade, at)
     return state
 
 

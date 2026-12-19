@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reportPuzzle } from './api/puzzles'
@@ -75,6 +75,8 @@ const puzzle: TrainingPuzzle = {
   played_at: new Date(Date.now() - 15 * 86_400_000).toISOString(),
   opponent_name: 'Opponent_A',
   time_control: '180+2',
+  miss_count: 1,
+  occurrences: [],
 }
 
 const progress: SessionProgress = {
@@ -144,6 +146,7 @@ describe('TrainPage', () => {
     await ready()
     expect(drop('h5', 'f7')).toBe(true)
     expect(await screen.findByText('✓ Correct!')).toBeInTheDocument()
+    expect(screen.queryByText(/missed this/)).toBeNull()
     expect(screen.getByText(/In the game you played/)).toHaveTextContent(
       'In the game you played a3? (win% 90 → 20)',
     )
@@ -161,6 +164,44 @@ describe('TrainPage', () => {
       hadAlternative: false,
     })
     expect(await screen.findByText('See again in 4 days')).toBeInTheDocument()
+  })
+
+  it('a repeat mistake shows the miss count with a link to each game', async () => {
+    const occurrence = (game: string, played: string, days: number, lapse: boolean) => ({
+      game_id: days,
+      ply: 7,
+      played_move_uci: 'a2a3',
+      played_move_san: played,
+      win_before: 90,
+      win_after_played: 20,
+      win_after_best: 100,
+      caused_lapse: lapse,
+      created_at: '2026-12-19T10:00:00Z',
+      lichess_url: `https://lichess.org/${game}#7`,
+      played_at: new Date(Date.now() - days * 86_400_000).toISOString(),
+      opponent_name: `Opp_${game}`,
+    })
+    mockNext.mockResolvedValue(
+      next({
+        ...puzzle,
+        miss_count: 2,
+        occurrences: [occurrence('new1', 'a3', 2, true), occurrence('old1', 'b3', 15, false)],
+      }),
+    )
+    render(<TrainPage />)
+    await ready()
+    expect(screen.queryByText(/missed this/)).toBeNull()
+    drop('h5', 'f7')
+    expect(await screen.findByText("You've missed this 2 times")).toBeInTheDocument()
+    expect(screen.getByText(/In your latest game you played/)).toBeInTheDocument()
+    const misses = screen.getByLabelText('Missed in games')
+    expect(misses).toHaveTextContent('2 days ago vs. Opp_new1: a3? (after training it)')
+    expect(misses).toHaveTextContent('2 weeks ago vs. Opp_old1: b3?')
+    expect(
+      within(misses)
+        .getAllByRole('link')
+        .map((l) => l.getAttribute('href')),
+    ).toEqual(['https://lichess.org/new1#7', 'https://lichess.org/old1#7'])
   })
 
   it('a wrong move fails; illegal moves snap back', async () => {

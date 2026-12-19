@@ -46,6 +46,11 @@ def two_puzzle_rows() -> list[dict]:
     return rows
 
 
+def distinct(rows: list[dict], tag: str) -> list[dict]:
+    """The same rows with different positions (`fen_before`), so they don't dedup."""
+    return [r | {"fen_before": f"{tag}-{r['fen_before']}"} for r in rows]
+
+
 def add_game(
     factory: sessionmaker[Session], rows: list[dict], *, ext: str = "abcd1234", played_day=1
 ) -> int:
@@ -200,7 +205,7 @@ def test_puzzles_api_lists_puzzles_with_game_info(
         "items": [],
     }
     old = add_game(factory, two_puzzle_rows(), ext="old00001", played_day=1)
-    new = add_game(factory, two_puzzle_rows()[:12], ext="new00001", played_day=5)
+    new = add_game(factory, distinct(two_puzzle_rows()[:12], "new"), ext="new00001", played_day=5)
     detect.run(factory)
 
     body = client.get("/api/puzzles").json()

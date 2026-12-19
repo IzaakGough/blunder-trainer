@@ -426,6 +426,42 @@ export interface components {
             kind: ("review" | "new") | null;
             progress: components["schemas"]["Progress"];
         };
+        /**
+         * Occurrence
+         * @description One game where I made this puzzle's mistake.
+         */
+        Occurrence: {
+            /** Game Id */
+            game_id: number;
+            /** Ply */
+            ply: number;
+            /** Played Move Uci */
+            played_move_uci: string;
+            /** Played Move San */
+            played_move_san: string;
+            /** Win Before */
+            win_before: number;
+            /** Win After Played */
+            win_after_played: number;
+            /** Win After Best */
+            win_after_best: number;
+            /** Caused Lapse */
+            caused_lapse: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Lichess Url */
+            lichess_url: string;
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
+            /** Opponent Name */
+            opponent_name: string;
+        };
         /** Progress */
         Progress: {
             /** Reviews Done */
@@ -518,6 +554,10 @@ export interface components {
             opponent_name: string;
             /** Time Control */
             time_control: string;
+            /** Miss Count */
+            miss_count: number;
+            /** Occurrences */
+            occurrences: components["schemas"]["Occurrence"][];
         };
         /** PuzzlesPage */
         PuzzlesPage: {
@@ -637,6 +677,10 @@ export interface components {
             opponent_name: string;
             /** Time Control */
             time_control: string;
+            /** Miss Count */
+            miss_count: number;
+            /** Occurrences */
+            occurrences: components["schemas"]["Occurrence"][];
             /** Prev Fen */
             prev_fen: string | null;
         };

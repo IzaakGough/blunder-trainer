@@ -19,6 +19,7 @@ from tests.detector_fixtures import quiet
 from tests.test_puzzles import (  # noqa: F401  (fixtures)
     add_game,
     clean_db,
+    distinct,
     factory,
     puzzles,
     set_analysis,
@@ -61,7 +62,7 @@ def test_next_puzzle_serves_new_puzzles_by_severity_then_recency(
     factory: sessionmaker[Session],  # noqa: F811
 ) -> None:
     old = add_game(factory, two_puzzle_rows(), ext="old00001", played_day=1)
-    new = add_game(factory, two_puzzle_rows()[:12], ext="new00001", played_day=5)
+    new = add_game(factory, distinct(two_puzzle_rows()[:12], "new"), ext="new00001", played_day=5)
     detect.run(factory)
 
     seen = []
@@ -198,6 +199,7 @@ def make_puzzles(f: sessionmaker[Session], specs: list[tuple[float, int]]) -> li
                 ply=1,
                 type="blunder",
                 fen=f"fen-{i}",
+                dedup_key=f"fen-{i}|e2e4",
                 my_color="white",
                 best_move_uci="e2e4",
                 best_move_san="e4",

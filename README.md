@@ -14,12 +14,14 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
     analysis.py  per-ply game analysis -> ply_analyses
     worker.py    analysis worker process (`python -m app.worker`)
     detector.py  pure, versioned puzzle detector (analysis rows in -> puzzle candidates out)
-    puzzles.py   stores detector output in `puzzles`; detect.py = re-run command
+    dedup.py     puzzle dedup key (normalised position + best move)
+    puzzles.py   stores detector output in `puzzles` + occurrences; detect.py = re-run command
     lines.py     verified multi-move solution lines (engine, offline) + backfill command
     training.py  trainer: next-puzzle selection, pre-move position, attempt recording
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
                0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts,
-               0006 = FSRS state + grades, 0007 = puzzle lines + attempts' had_alternative)
+               0006 = FSRS state + grades, 0007 = puzzle lines + attempts' had_alternative,
+               0008 = puzzle reports, 0009 = puzzle dedup + occurrences)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
@@ -145,8 +147,25 @@ cd backend
 uv run python -m app.detect --all          # or --game 12 34
 ```
 
-Re-runs upsert on (game, ply), so puzzle ids stay stable; puzzles no longer detected are
-removed. Review the output on the hidden page **http://localhost:5173/review**.
+Review the output on the hidden page **http://localhost:5173/review**.
+
+### Repeat mistakes (dedup)
+
+The same mistake in different games is **one puzzle** (`app/dedup.py`): the key is the
+position (board, side to move, castling rights, the en passant square only if an en passant
+capture is legal; move counters ignored, via python-chess) plus the best move. Each game
+(and ply) where I made it is a row in `puzzle_occurrences` (my move there and its win%).
+The puzzle's own game/ply/played move/position are those of the **most recently played**
+occurrence (so the caption and "you played X" show the freshest instance of the mistake).
+
+Re-runs keep puzzle ids stable: an occurrence the detector no longer finds is removed, and a
+puzzle is deleted only when its last occurrence goes. A **new** occurrence (a game + ply not
+seen before) in a game played **after my first attempt** at the puzzle is a repeat mistake:
+the puzzle becomes due now (if not already overdue) with one more lapse, and goes to the top
+of the review queue until I review it. The occurrence row records it (`caused_lapse`,
+`created_at`), so the schedule is still rebuildable (`app.training.rebuild_srs`: attempts +
+lapses through `app.srs.replay`). Re-runs never lapse again, and backfilled older games
+just add an occurrence. Untrained puzzles made in more games come first among new puzzles.
 
 ## Puzzle lines (multi-move solutions)
 
@@ -201,7 +220,8 @@ else fails. **Show solution** plays the whole line on the board.
 
 After the attempt a panel shows the best move, what I played in the game with the win%
 swing, red (played) and green (best) arrows, the puzzle type, and a link to the move on
-Lichess. Keys: **← / →** step through the position before the opponent's move, the puzzle and
+Lichess. For a repeat mistake it says **"You've missed this N times"** and links each game at
+that move (`miss_count` / `occurrences` in the puzzle API). Keys: **← / →** step through the position before the opponent's move, the puzzle and
 (once finished) the engine line; **Enter** loads the next puzzle.
 
 Each attempt is stored in `puzzle_attempts` (result `correct` / `failed` / `revealed`, time

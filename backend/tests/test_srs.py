@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.srs import Grade, grade_attempt, interval_days, replay, review
+from app.srs import Grade, grade_attempt, interval_days, lapse, replay, review
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
 
@@ -88,3 +88,30 @@ def test_replay_is_deterministic() -> None:
     assert a == b
     assert a is not None and a.reps == 3 and a.lapses == 1
     assert replay([]) is None
+
+
+def test_lapse_makes_it_due_now_and_counts() -> None:
+    state = review(None, Grade.GOOD, T0)
+    at = T0 + timedelta(hours=5)
+    lapsed = lapse(state, at)
+    assert (lapsed.due, lapsed.lapses, lapsed.reps) == (at, 1, 1)
+    assert (lapsed.stability, lapsed.last_review) == (state.stability, T0)
+    fresh = lapse(None, at)
+    assert (fresh.due, fresh.lapses, fresh.reps, fresh.stability) == (at, 1, 0, None)
+    # Already overdue: stays overdue.
+    late = state.due + timedelta(days=3)
+    assert lapse(state, late).due == state.due
+    # A review after a lapse on a never-reviewed card works (FSRS initialises it).
+    assert review(fresh, Grade.GOOD, at).reps == 1
+
+
+def test_replay_merges_lapse_events_in_time_order() -> None:
+    t1, t2, t3 = T0, T0 + timedelta(days=4), T0 + timedelta(days=5)
+    state = review(None, Grade.GOOD, t1)
+    state = lapse(state, t2)
+    state = review(state, Grade.AGAIN, t3)
+    # Reviews and lapses passed separately, unordered.
+    assert replay([(Grade.AGAIN, t3), (Grade.GOOD, t1)], [t2]) == state
+    assert state.lapses == 2  # the repeat mistake + the failed review
+    # A lapse at the same instant as a review applies after it.
+    assert replay([(Grade.GOOD, t1)], [t1]).due == t1

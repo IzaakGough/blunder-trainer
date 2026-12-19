@@ -216,3 +216,8 @@ td[data-analysis='failed'] {
   color: #c62828;
   font-weight: 600;
 }
+
+.reveal .misses ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}

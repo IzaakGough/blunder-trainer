@@ -1,27 +1,37 @@
 """Trainer: the daily session (which puzzle next) and recording graded attempts.
 
-Daily session = every DUE review first (most overdue first), then up to `new_per_day`
-NEW puzzles (never attempted; most severe blunder first, then most recent game).
+Daily session = every DUE review first (repeat mistakes I just made again in a game first,
+then most overdue first), then up to `new_per_day` NEW puzzles (never attempted; mistakes
+made in more games first, then most severe, then most recent game).
 "Today" is the owner's local day in `TrainingSettings.timezone`.
 
 All selection goes through `daily_session`; which puzzles may appear at all is decided by
-`_eligible` (it hides reported puzzles; extend it to hide retired ones), and the review order by
-`_review_order` (extend it to boost repeat mistakes).
+`_eligible` (it hides reported puzzles; extend it to hide retired ones), the review order by
+`_review_order` and the new-puzzle order by `_new_order`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, and_, exists, func, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import Game, PlyAnalysis, Puzzle, PuzzleAttempt, PuzzleSrs, TrainingSettings
-from app.srs import SrsState, grade_attempt, review
+from app.models import (
+    Game,
+    PlyAnalysis,
+    Puzzle,
+    PuzzleAttempt,
+    PuzzleOccurrence,
+    PuzzleSrs,
+    TrainingSettings,
+)
+from app.srs import SrsState, grade_attempt, replay, review
 
 DEFAULT_NEW_PER_DAY = 10
 DEFAULT_TIMEZONE = "Europe/London"
@@ -79,14 +89,34 @@ def _eligible(user_id: int) -> list[ColumnElement[bool]]:
     return [Puzzle.user_id == user_id, Puzzle.reported_at.is_(None)]
 
 
+def _pending_lapse() -> ColumnElement[bool]:
+    """A repeat-mistake lapse (app.puzzles) that hasn't been reviewed since."""
+    return exists().where(
+        PuzzleOccurrence.puzzle_id == Puzzle.id,
+        PuzzleOccurrence.caused_lapse,
+        or_(PuzzleSrs.last_review.is_(None), PuzzleOccurrence.created_at > PuzzleSrs.last_review),
+    )
+
+
 def _review_order() -> list:
-    """Order of due reviews: most overdue first (#9: put repeat mistakes first)."""
-    return [PuzzleSrs.due, Puzzle.id]
+    """Order of due reviews: unreviewed repeat mistakes first, then most overdue first."""
+    return [_pending_lapse().desc(), PuzzleSrs.due, Puzzle.id]
+
+
+def _occurrence_count() -> ColumnElement[int]:
+    return (
+        select(func.count())
+        .where(PuzzleOccurrence.puzzle_id == Puzzle.id)
+        .correlate(Puzzle)
+        .scalar_subquery()
+    )
 
 
 def _new_order() -> list:
-    """Order of new puzzles: biggest win% drop first, then the most recent game."""
+    """Order of new puzzles: made in the most games first, then biggest win% drop, then
+    the most recent game."""
     return [
+        _occurrence_count().desc(),
         (Puzzle.win_before - Puzzle.win_after_played).desc(),
         Game.played_at.desc(),
         Game.id.desc(),
@@ -241,9 +271,18 @@ def record_attempt(
         created_at=now,
     )
     session.add(attempt)
+    row = update_srs(session, puzzle, lambda prev: review(prev, grade, now))
+    session.flush()
+    return attempt, row
 
+
+def update_srs(
+    session: Session, puzzle: Puzzle, step: Callable[[SrsState | None], SrsState]
+) -> PuzzleSrs:
+    """Apply one schedule event (`step(previous state or None)`) to the puzzle's SRS row,
+    creating it if needed. Does not flush."""
     row = session.get(PuzzleSrs, puzzle.id)
-    new = review(_to_state(row) if row else None, grade, now)
+    new = step(_to_state(row) if row else None)
     if row is None:
         row = PuzzleSrs(puzzle_id=puzzle.id, user_id=puzzle.user_id)
         session.add(row)
@@ -254,5 +293,19 @@ def record_attempt(
     row.last_review = new.last_review
     row.reps = new.reps
     row.lapses = new.lapses
-    session.flush()
-    return attempt, row
+    return row
+
+
+def rebuild_srs(session: Session, puzzle_id: int) -> SrsState | None:
+    """The puzzle's schedule replayed from its attempts and repeat-mistake lapses."""
+    reviews = session.execute(
+        select(PuzzleAttempt.grade, PuzzleAttempt.created_at)
+        .where(PuzzleAttempt.puzzle_id == puzzle_id)
+        .order_by(PuzzleAttempt.created_at, PuzzleAttempt.id)
+    ).all()
+    lapses = session.scalars(
+        select(PuzzleOccurrence.created_at).where(
+            PuzzleOccurrence.puzzle_id == puzzle_id, PuzzleOccurrence.caused_lapse
+        )
+    ).all()
+    return replay([(g, at) for g, at in reviews], lapses)
