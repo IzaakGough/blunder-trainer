@@ -117,3 +117,60 @@ td[data-analysis='failed'] {
 .puzzle-card dd[data-type='missed_opportunity'] {
   color: #ef6c00;
 }
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.app-header nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.app-header nav a[aria-current='page'] {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.train .caption {
+  margin: 0 0 0.5rem;
+}
+
+.train-board {
+  max-width: 32rem;
+}
+
+.train .toolbar {
+  margin-top: 0.75rem;
+  justify-content: space-between;
+  max-width: 32rem;
+}
+
+.reveal {
+  margin-top: 0.75rem;
+  max-width: 32rem;
+}
+
+.reveal p {
+  margin: 0.35rem 0;
+}
+
+.reveal .result {
+  font-weight: 600;
+}
+
+.reveal[data-result='correct'] .result {
+  color: #2e7d32;
+}
+
+.reveal[data-result='failed'] .result,
+.reveal[data-result='revealed'] .result {
+  color: #c62828;
+}
+
+.train .hint {
+  font-size: 0.85rem;
+}

@@ -173,6 +173,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/train/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Getnextpuzzle
+         * @description The next puzzle to train: unattempted first, then random (see app/training.py).
+         */
+        get: operations["getNextPuzzle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/puzzles/{puzzle_id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recordattempt
+         * @description Record one solve attempt ('revealed' = pressed "Show solution", a fail).
+         */
+        post: operations["recordAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -189,6 +229,35 @@ export interface components {
             running: number;
             /** Failed */
             failed: number;
+        };
+        /** Attempt */
+        Attempt: {
+            /** Id */
+            id: number;
+            /** Puzzle Id */
+            puzzle_id: number;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "correct" | "failed" | "revealed";
+            /** Time Taken Ms */
+            time_taken_ms: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** AttemptIn */
+        AttemptIn: {
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "correct" | "failed" | "revealed";
+            /** Time Taken Ms */
+            time_taken_ms: number;
         };
         /** BackfillResponse */
         BackfillResponse: {
@@ -272,6 +341,10 @@ export interface components {
             initial_days: number;
             /** Initial Max Games */
             initial_max_games: number;
+        };
+        /** NextPuzzle */
+        NextPuzzle: {
+            puzzle: components["schemas"]["TrainingPuzzle"] | null;
         };
         /** PuzzleSummary */
         PuzzleSummary: {
@@ -378,6 +451,67 @@ export interface components {
             stale: boolean;
             /** Stale After Seconds */
             stale_after_seconds: number;
+        };
+        /** TrainingPuzzle */
+        TrainingPuzzle: {
+            /** Id */
+            id: number;
+            /** Game Id */
+            game_id: number;
+            /** Ply */
+            ply: number;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "blunder" | "missed_opportunity";
+            /** Fen */
+            fen: string;
+            /**
+             * My Color
+             * @enum {string}
+             */
+            my_color: "white" | "black";
+            /** Best Move Uci */
+            best_move_uci: string;
+            /** Best Move San */
+            best_move_san: string;
+            /** Best Line */
+            best_line: string[];
+            /** Played Move Uci */
+            played_move_uci: string;
+            /** Played Move San */
+            played_move_san: string;
+            /** Win Before */
+            win_before: number;
+            /** Win After Played */
+            win_after_played: number;
+            /** Win After Best */
+            win_after_best: number;
+            /** Prev Move Uci */
+            prev_move_uci: string | null;
+            /** Detector Version */
+            detector_version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Game Url */
+            game_url: string;
+            /** Lichess Url */
+            lichess_url: string;
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
+            /** Opponent Name */
+            opponent_name: string;
+            /** Time Control */
+            time_control: string;
+            /** Prev Fen */
+            prev_fen: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -679,6 +813,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PuzzlesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getNextPuzzle: {
+        parameters: {
+            query?: {
+                /** @description Puzzle just shown; skipped if possible */
+                exclude?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextPuzzle"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recordAttempt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                puzzle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttemptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attempt"];
                 };
             };
             /** @description Validation Error */

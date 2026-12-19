@@ -197,3 +197,27 @@ class Puzzle(UserOwnedMixin, Base):
     detector_version: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PuzzleAttempt(UserOwnedMixin, Base):
+    """One attempt at a puzzle in the trainer (the input #8's spaced repetition builds on).
+
+    `result`: 'correct' (solved), 'failed' (wrong move) or 'revealed' (pressed
+    "Show solution", which counts as a fail). ON DELETE CASCADE from puzzles: when a
+    detector re-run stops producing a puzzle, its attempt history goes with it (ids are
+    stable across re-runs, so puzzles that are still detected keep their history).
+    """
+
+    __tablename__ = "puzzle_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "result IN ('correct', 'failed', 'revealed')", name="puzzle_attempts_result"
+        ),
+        CheckConstraint("time_taken_ms >= 0", name="puzzle_attempts_time_taken"),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    puzzle_id: Mapped[int] = mapped_column(ForeignKey("puzzles.id", ondelete="CASCADE"), index=True)
+    result: Mapped[str] = mapped_column(String(10))
+    time_taken_ms: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

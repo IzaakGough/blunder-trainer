@@ -15,12 +15,14 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
     worker.py    analysis worker process (`python -m app.worker`)
     detector.py  pure, versioned puzzle detector (analysis rows in -> puzzle candidates out)
     puzzles.py   stores detector output in `puzzles`; detect.py = re-run command
+    training.py  trainer: next-puzzle selection, pre-move position, attempt recording
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
-               0003 = analysis_jobs + ply_analyses, 0004 = puzzles)
+               0003 = analysis_jobs + ply_analyses, 0004 = puzzles, 0005 = puzzle_attempts)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
   src/api/     generated OpenAPI types (schema.d.ts) + typed client
+  src/train/   pure solve-state logic (solve.ts) and formatting helpers, Vitest-tested
 docker-compose.yml   Postgres (`db`), the API (`api`) and the Stockfish worker (`worker`)
 .github/workflows/ci.yml
 ```
@@ -143,6 +145,29 @@ uv run python -m app.detect --all          # or --game 12 34
 
 Re-runs upsert on (game, ply), so puzzle ids stay stable; puzzles no longer detected are
 removed. Review the output on the hidden page **http://localhost:5173/review**.
+
+## Training
+
+Open **Train** (`/train`) in the nav. Each puzzle starts on the position *before* the
+opponent's last move, which is then animated in (the pre-move FEN is the previous ply's
+`ply_analyses.fen_before`, looked up when serving the puzzle, not stored on it). The board is
+oriented to my colour and the caption only says "vs. opponent · time control · when", never
+the puzzle type. Drag a move: the best move, or any move that mates, is correct; any other
+legal move is a fail; **Show solution** reveals it and also counts as a fail. Promotions
+auto-pick the solution's piece if it's the same move, else a queen.
+
+After the attempt a panel shows the best move, what I played in the game with the win%
+swing, red (played) and green (best) arrows, the puzzle type, and a link to the move on
+Lichess. Keys: **← / →** step through the position before the opponent's move, the puzzle and
+(once finished) the engine line; **Enter** loads the next puzzle.
+
+Each attempt is stored in `puzzle_attempts` (result `correct` / `failed` / `revealed`, time
+taken in ms) via `POST /api/puzzles/{id}/attempts`. Attempts are `ON DELETE CASCADE` from
+`puzzles`: when a detector re-run drops a puzzle, its history goes too (kept puzzles keep their
+ids, so their history survives). `GET /api/train/next?exclude={id}` serves unattempted
+puzzles first (newest game first), then a random one other than the one just shown; the
+selection lives in `app.training.select_next_puzzle` so a spaced-repetition session can
+replace it.
 
 ## Tests and checks
 

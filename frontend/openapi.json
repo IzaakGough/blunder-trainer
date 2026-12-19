@@ -375,6 +375,112 @@
           }
         }
       }
+    },
+    "/api/train/next": {
+      "get": {
+        "tags": [
+          "puzzles",
+          "train"
+        ],
+        "summary": "Getnextpuzzle",
+        "description": "The next puzzle to train: unattempted first, then random (see app/training.py).",
+        "operationId": "getNextPuzzle",
+        "parameters": [
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Puzzle just shown; skipped if possible",
+              "title": "Exclude"
+            },
+            "description": "Puzzle just shown; skipped if possible"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextPuzzle"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/puzzles/{puzzle_id}/attempts": {
+      "post": {
+        "tags": [
+          "puzzles"
+        ],
+        "summary": "Recordattempt",
+        "description": "Record one solve attempt ('revealed' = pressed \"Show solution\", a fail).",
+        "operationId": "recordAttempt",
+        "parameters": [
+          {
+            "name": "puzzle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Puzzle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttemptIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attempt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -411,6 +517,69 @@
           "failed"
         ],
         "title": "AnalysisProgress"
+      },
+      "Attempt": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "puzzle_id": {
+            "type": "integer",
+            "title": "Puzzle Id"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "failed",
+              "revealed"
+            ],
+            "title": "Result"
+          },
+          "time_taken_ms": {
+            "type": "integer",
+            "title": "Time Taken Ms"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "puzzle_id",
+          "result",
+          "time_taken_ms",
+          "created_at"
+        ],
+        "title": "Attempt"
+      },
+      "AttemptIn": {
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "failed",
+              "revealed"
+            ],
+            "title": "Result"
+          },
+          "time_taken_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Time Taken Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "result",
+          "time_taken_ms"
+        ],
+        "title": "AttemptIn"
       },
       "BackfillResponse": {
         "properties": {
@@ -660,6 +829,25 @@
           "initial_max_games"
         ],
         "title": "ImportSettingsBody"
+      },
+      "NextPuzzle": {
+        "properties": {
+          "puzzle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingPuzzle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "puzzle"
+        ],
+        "title": "NextPuzzle"
       },
       "PuzzleSummary": {
         "properties": {
@@ -932,6 +1120,156 @@
           "stale_after_seconds"
         ],
         "title": "SyncStatus"
+      },
+      "TrainingPuzzle": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "game_id": {
+            "type": "integer",
+            "title": "Game Id"
+          },
+          "ply": {
+            "type": "integer",
+            "title": "Ply"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "blunder",
+              "missed_opportunity"
+            ],
+            "title": "Type"
+          },
+          "fen": {
+            "type": "string",
+            "title": "Fen"
+          },
+          "my_color": {
+            "type": "string",
+            "enum": [
+              "white",
+              "black"
+            ],
+            "title": "My Color"
+          },
+          "best_move_uci": {
+            "type": "string",
+            "title": "Best Move Uci"
+          },
+          "best_move_san": {
+            "type": "string",
+            "title": "Best Move San"
+          },
+          "best_line": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Best Line"
+          },
+          "played_move_uci": {
+            "type": "string",
+            "title": "Played Move Uci"
+          },
+          "played_move_san": {
+            "type": "string",
+            "title": "Played Move San"
+          },
+          "win_before": {
+            "type": "number",
+            "title": "Win Before"
+          },
+          "win_after_played": {
+            "type": "number",
+            "title": "Win After Played"
+          },
+          "win_after_best": {
+            "type": "number",
+            "title": "Win After Best"
+          },
+          "prev_move_uci": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Move Uci"
+          },
+          "detector_version": {
+            "type": "integer",
+            "title": "Detector Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "game_url": {
+            "type": "string",
+            "title": "Game Url"
+          },
+          "lichess_url": {
+            "type": "string",
+            "title": "Lichess Url"
+          },
+          "played_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Played At"
+          },
+          "opponent_name": {
+            "type": "string",
+            "title": "Opponent Name"
+          },
+          "time_control": {
+            "type": "string",
+            "title": "Time Control"
+          },
+          "prev_fen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Fen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "game_id",
+          "ply",
+          "type",
+          "fen",
+          "my_color",
+          "best_move_uci",
+          "best_move_san",
+          "best_line",
+          "played_move_uci",
+          "played_move_san",
+          "win_before",
+          "win_after_played",
+          "win_after_best",
+          "prev_move_uci",
+          "detector_version",
+          "created_at",
+          "game_url",
+          "lichess_url",
+          "played_at",
+          "opponent_name",
+          "time_control",
+          "prev_fen"
+        ],
+        "title": "TrainingPuzzle"
       },
       "ValidationError": {
         "properties": {

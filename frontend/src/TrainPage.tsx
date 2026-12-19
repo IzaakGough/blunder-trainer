@@ -1,0 +1,233 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Chessboard } from 'react-chessboard'
+import { uciSquares, type PuzzleType } from './api/puzzles'
+import { fetchNextPuzzle, recordAttempt, type TrainingPuzzle } from './api/train'
+import { formatTimeControl, relativeDate, winPct } from './train/format'
+import {
+  buildTimeline,
+  dropToUci,
+  isFinished,
+  playMove,
+  revealSolution,
+  startSolve,
+  timeTakenMs,
+  type SolveState,
+} from './train/solve'
+
+const TYPE_LABELS: Record<PuzzleType, string> = {
+  blunder: 'Blunder',
+  missed_opportunity: 'Missed opportunity',
+}
+const PLAYED_COLOR = 'rgba(198, 40, 40, 0.8)'
+const BEST_COLOR = 'rgba(46, 125, 50, 0.8)'
+const LAST_MOVE_STYLE = { background: 'rgba(255, 213, 79, 0.45)' }
+/** Pause on the position before the opponent's move, then animate it in. */
+export const INTRO_DELAY_MS = 600
+
+/** Train: solve puzzles from my games one after another. */
+export function TrainPage() {
+  const [puzzle, setPuzzle] = useState<TrainingPuzzle | null | undefined>(undefined)
+  const [loadError, setLoadError] = useState(false)
+  const [solve, setSolve] = useState<SolveState | null>(null)
+  const [view, setView] = useState(0)
+  const [saveError, setSaveError] = useState(false)
+  const loadSeq = useRef(0)
+
+  const request = useCallback((exclude?: number) => {
+    const seq = ++loadSeq.current
+    fetchNextPuzzle(exclude)
+      .then((p) => {
+        if (seq !== loadSeq.current) return
+        setPuzzle(p)
+        setView(0)
+      })
+      .catch(() => seq === loadSeq.current && setLoadError(true))
+  }, [])
+
+  useEffect(() => {
+    request()
+    const seqRef = loadSeq
+    return () => {
+      seqRef.current++ // ignore in-flight responses after unmount
+    }
+  }, [request])
+
+  const finished = solve !== null && isFinished(solve)
+  const timeline = useMemo(
+    () =>
+      puzzle
+        ? buildTimeline(
+            puzzle.prev_fen,
+            puzzle.prev_move_uci,
+            puzzle.fen,
+            finished ? puzzle.best_line : [],
+          )
+        : null,
+    [puzzle, finished],
+  )
+
+  // Show the position before the opponent's move, then play it in and start the clock.
+  useEffect(() => {
+    if (!puzzle || !timeline || solve) return
+    const begin = () => {
+      setView(timeline.puzzleIndex)
+      setSolve(startSolve({ fen: puzzle.fen, solution: [puzzle.best_move_uci] }, Date.now()))
+    }
+    if (timeline.puzzleIndex === 0) {
+      begin()
+      return
+    }
+    const timer = setTimeout(begin, INTRO_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [puzzle, timeline, solve])
+
+  const finish = useCallback(
+    (next: SolveState) => {
+      setSolve(next)
+      if (!puzzle || !timeline || !next.result) return
+      setView(timeline.puzzleIndex)
+      recordAttempt(puzzle.id, next.result, timeTakenMs(next) ?? 0).catch(() => setSaveError(true))
+    },
+    [puzzle, timeline],
+  )
+
+  const onDrop = (from: string, to: string | null): boolean => {
+    if (!solve || finished || !to || !timeline || view !== timeline.puzzleIndex) return false
+    const uci = dropToUci(solve.fen, from, to, solve.puzzle.solution[solve.step])
+    const { state, feedback } = playMove(solve, uci, Date.now())
+    if (feedback === 'illegal' || feedback === 'ignored') return false
+    if (isFinished(state)) finish(state)
+    else setSolve(state)
+    return true
+  }
+
+  const next = useCallback(() => {
+    setPuzzle(undefined)
+    setSolve(null)
+    setSaveError(false)
+    setLoadError(false)
+    request(puzzle?.id)
+  }, [request, puzzle])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!timeline) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+      // Enter is handled here even when the Next button has focus (preventDefault stops the
+      // native click, so it loads once): the board's drag library can swallow that click.
+      const last = finished ? timeline.frames.length - 1 : timeline.puzzleIndex
+      if (e.key === 'ArrowLeft') setView((v) => Math.max(0, v - 1))
+      else if (e.key === 'ArrowRight') setView((v) => Math.min(last, v + 1))
+      else if (e.key === 'Enter' && finished && tag !== 'A') next()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [timeline, finished, next])
+
+  if (loadError) return <p className="error">Could not load a puzzle.</p>
+  if (puzzle === undefined) return <p>Loading…</p>
+  if (puzzle === null) {
+    return <p>No puzzles yet: import and analyse some games first.</p>
+  }
+  if (!timeline) return null
+
+  const atPuzzle = view === timeline.puzzleIndex
+  const frame = timeline.frames[Math.min(view, timeline.frames.length - 1)]
+  const position = solve && !finished && atPuzzle ? solve.fen : frame.fen
+  const lastMove =
+    solve && !finished && atPuzzle && solve.moves.length
+      ? solve.moves[solve.moves.length - 1]
+      : frame.lastMove
+  const squareStyles: Record<string, React.CSSProperties> = {}
+  if (lastMove) for (const sq of uciSquares(lastMove)) squareStyles[sq] = LAST_MOVE_STYLE
+  const arrows =
+    finished && atPuzzle
+      ? [arrow(puzzle.played_move_uci, PLAYED_COLOR), arrow(puzzle.best_move_uci, BEST_COLOR)]
+      : []
+
+  return (
+    <section className="train" aria-label="Train">
+      <p className="caption">
+        vs. {puzzle.opponent_name} · {formatTimeControl(puzzle.time_control)} ·{' '}
+        {relativeDate(puzzle.played_at)}
+      </p>
+      <div className="train-board">
+        <Chessboard
+          options={{
+            id: 'train',
+            position,
+            boardOrientation: puzzle.my_color,
+            allowDragging: Boolean(solve && !finished && atPuzzle),
+            arrows,
+            squareStyles,
+            onPieceDrop: ({ sourceSquare, targetSquare }) => onDrop(sourceSquare, targetSquare),
+          }}
+        />
+      </div>
+      {!finished && (
+        <div className="toolbar">
+          <span>{solve ? `Your move (${puzzle.my_color})` : 'Get ready…'}</span>
+          <button
+            type="button"
+            disabled={!solve}
+            onClick={() => solve && finish(revealSolution(solve, Date.now()))}
+          >
+            Show solution
+          </button>
+        </div>
+      )}
+      {finished && solve && <RevealPanel puzzle={puzzle} solve={solve} onNext={next} />}
+      {saveError && <p className="error">Could not save this attempt.</p>}
+      <p className="muted hint">← → step through moves{finished ? ' · Enter: next puzzle' : ''}</p>
+    </section>
+  )
+}
+
+function arrow(uci: string, color: string) {
+  const [startSquare, endSquare] = uciSquares(uci)
+  return { startSquare, endSquare, color }
+}
+
+const RESULT_TEXT = {
+  correct: '✓ Correct!',
+  failed: '✗ Not the best move.',
+  revealed: 'Solution shown.',
+} as const
+
+function RevealPanel({
+  puzzle: p,
+  solve,
+  onNext,
+}: {
+  puzzle: TrainingPuzzle
+  solve: SolveState
+  onNext: () => void
+}) {
+  const result = solve.result ?? 'revealed'
+  return (
+    <div className="reveal" data-result={result} aria-label="Solution">
+      <p className="result">{RESULT_TEXT[result]}</p>
+      <p>
+        Best was <strong>{p.best_move_san}</strong> (win% {winPct(p.win_before)} →{' '}
+        {winPct(p.win_after_best)})
+      </p>
+      <p>
+        In the game you played <strong>{p.played_move_san}?</strong> (win% {winPct(p.win_before)} →{' '}
+        {winPct(p.win_after_played)})
+      </p>
+      <p>
+        <span className="type" data-type={p.type}>
+          {TYPE_LABELS[p.type]}
+        </span>{' '}
+        · <a href={p.lichess_url}>View move on Lichess</a>
+      </p>
+      <button type="button" onClick={onNext} autoFocus>
+        Next puzzle
+      </button>
+    </div>
+  )
+}
