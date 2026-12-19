@@ -53,7 +53,9 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "chess" },
     { name = "fastapi" },
+    { name = "httpx2" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
     { name = "sqlalchemy" },
@@ -62,7 +64,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -70,7 +71,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
+    { name = "chess", specifier = ">=2.0.0" },
     { name = "fastapi", specifier = ">=0.168.3" },
+    { name = "httpx2", specifier = ">=2.18.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "sqlalchemy", specifier = ">=2.0" },
@@ -79,9 +82,17 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx2", specifier = ">=2.18.1" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.8" },
+]
+
+[[package]]
+name = "chess"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/15/8cb0b4233688b6a526d1ca3545cc60c162057d7eef425d19cf656976d810/chess-2.0.0.tar.gz", hash = "sha256:071e69c865878394d0a17523781049b2a0d86fc32eb08a35659427c03f041299", size = 254446, upload-time = "2026-12-06T13:23:23.158Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/9f/21f94e62f427b3861cff277841239756a067fe6e6877abf7b3a17b9a1146/chess-2.0.0-py3-none-any.whl", hash = "sha256:9380ec671a1a3234cbbded1605381f5e7ff3a975fdf276b28bff1faa73c65033", size = 193651, upload-time = "2026-12-06T13:23:21.929Z" },
 ]
 
 [[package]]

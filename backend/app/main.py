@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db import get_engine
+from app.routers import games, settings
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -40,6 +41,8 @@ def create_app() -> FastAPI:
             database = "unavailable"
         return HealthResponse(status="ok", database=database)
 
+    app.include_router(settings.router)
+    app.include_router(games.router)
     return app
 
 

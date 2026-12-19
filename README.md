@@ -6,8 +6,10 @@ Personal puzzle trainer built from your own chess blunders (FastAPI + python-che
 
 ```
 backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
-  app/         application code (main.py, config.py, db.py, models.py)
-  alembic/     migrations (0001 = users table + the single seeded user)
+  app/         application code (main.py, config.py, db.py, models.py, sync.py)
+    importers/   source-agnostic GameImporter interface + Lichess implementation
+    routers/     API routes (settings, games, sync)
+  alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
@@ -65,6 +67,14 @@ cd frontend; npm run dev      # the frontend still runs natively
 
 Stop with `docker compose down` (add `-v` to wipe the database volume).
 
+## Importing games
+
+Open the app, set your Lichess username under **Import settings**, then press **Sync**.
+Defaults: standard chess only; blitz, rapid and classical (bullet off); rated and casual;
+the first sync takes the last 90 days or 200 games, whichever is smaller. Later syncs fetch
+only games newer than the last imported one (deduped on source + game id). Games come from
+the public Lichess export API, so no token is needed.
+
 ## Tests and checks
 
 ```powershell
@@ -78,6 +88,8 @@ npm run lint
 npm run build
 ```
 
+Tests never hit the network: Lichess is faked from `backend/tests/fixtures/lichess_games.ndjson`
+(synthetic, in the API's documented format; regenerate with `generate_lichess_fixture.py`).
 Backend tests use a separate `<db>_test` database (created automatically) or
 `TEST_DATABASE_URL`. CI sets `REQUIRE_DB=1` so DB tests fail instead of skipping.
 

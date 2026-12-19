@@ -1,0 +1,59 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.importers import Speed
+from app.models import DEFAULT_USER_ID, User
+from app.sync import get_import_settings
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+class ImportSettingsBody(BaseModel):
+    lichess_username: str | None = Field(
+        default=None, max_length=30, pattern=r"^[A-Za-z0-9_-]{2,30}$"
+    )
+    speeds: list[Speed]
+    rated: bool
+    casual: bool
+    initial_days: int = Field(ge=1, le=3650)
+    initial_max_games: int = Field(ge=1, le=5000)
+
+
+def _read(session: Session, user_id: int) -> ImportSettingsBody:
+    user = session.get(User, user_id)
+    s = get_import_settings(session, user_id)
+    return ImportSettingsBody(
+        lichess_username=user.lichess_username if user else None,
+        speeds=s.speeds,  # type: ignore[arg-type]
+        rated=s.rated,
+        casual=s.casual,
+        initial_days=s.initial_days,
+        initial_max_games=s.initial_max_games,
+    )
+
+
+@router.get("", response_model=ImportSettingsBody, name="getSettings")
+def get_settings(session: Annotated[Session, Depends(get_db)]) -> ImportSettingsBody:
+    return _read(session, DEFAULT_USER_ID)
+
+
+@router.put("", response_model=ImportSettingsBody, name="updateSettings")
+def update_settings(
+    body: ImportSettingsBody, session: Annotated[Session, Depends(get_db)]
+) -> ImportSettingsBody:
+    user_id = DEFAULT_USER_ID
+    user = session.get_one(User, user_id)
+    user.lichess_username = body.lichess_username or None
+    s = get_import_settings(session, user_id)
+    s.speeds = sorted(set(body.speeds))
+    s.rated = body.rated
+    s.casual = body.casual
+    s.initial_days = body.initial_days
+    s.initial_max_games = body.initial_max_games
+    session.add(s)
+    session.commit()
+    return _read(session, user_id)
