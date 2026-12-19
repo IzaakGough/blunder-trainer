@@ -25,6 +25,7 @@ from app.config import Settings, get_settings
 from app.db import get_engine
 from app.engine import Engine, EngineConfig, StockfishEngine
 from app.models import Game
+from app.puzzles import detect_for_game
 
 log = logging.getLogger("app.worker")
 
@@ -97,7 +98,7 @@ class Worker:
                 if not jobs.mark_done(session, job.id, self.worker_id, engine=engine.name):
                     raise LeaseLost
                 session.commit()
-            # (#4 will run the puzzle detector here.)
+            self._detect(job.game_id)
         except Stopping:
             with self.session_factory() as session:
                 jobs.release(session, job.id, self.worker_id)
@@ -116,6 +117,18 @@ class Worker:
                 "job %s done: %s plies in %.1fs", job.id, len(rows), time.monotonic() - started
             )
         return True
+
+    def _detect(self, game_id: int) -> None:
+        """Run the puzzle detector on freshly stored analysis. Separate transaction: a
+        detector bug must not throw away the engine work (`python -m app.detect --all`
+        re-runs it)."""
+        try:
+            with self.session_factory() as session:
+                n = detect_for_game(session, game_id)
+                session.commit()
+            log.info("game %s: %s puzzles", game_id, n)
+        except Exception:
+            log.exception("game %s: puzzle detection failed", game_id)
 
     def _on_position(self, job_id: int) -> Callable[[int, int], None]:
         last = time.monotonic()

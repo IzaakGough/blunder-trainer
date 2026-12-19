@@ -76,3 +76,44 @@ td[data-outcome='loss'] {
 td[data-analysis='failed'] {
   color: #c62828;
 }
+
+.puzzle-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.puzzle-card {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.puzzle-board {
+  width: 14rem;
+  flex: none;
+}
+
+.puzzle-card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.puzzle-card dt {
+  opacity: 0.65;
+}
+
+.puzzle-card dd {
+  margin: 0;
+}
+
+.puzzle-card dd[data-type='blunder'] {
+  color: #c62828;
+}
+
+.puzzle-card dd[data-type='missed_opportunity'] {
+  color: #ef6c00;
+}

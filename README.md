@@ -13,8 +13,10 @@ backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
     jobs.py      Postgres job queue (analysis_jobs, FOR UPDATE SKIP LOCKED)
     analysis.py  per-ply game analysis -> ply_analyses
     worker.py    analysis worker process (`python -m app.worker`)
+    detector.py  pure, versioned puzzle detector (analysis rows in -> puzzle candidates out)
+    puzzles.py   stores detector output in `puzzles`; detect.py = re-run command
   alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
-               0003 = analysis_jobs + ply_analyses)
+               0003 = analysis_jobs + ply_analyses, 0004 = puzzles)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
@@ -115,6 +117,32 @@ Engine settings (env vars or `.env`): `ENGINE_DEPTH` (18, max 20), `ENGINE_MULTI
 `ENGINE_THREADS` (4), `ENGINE_HASH_MB` (256). To run the worker natively, point
 `STOCKFISH_PATH` at a Stockfish binary, or unpack the official release into `.stockfish/`
 at the repo root (git-ignored), then `cd backend; uv run python -m app.worker`.
+
+## Puzzle detection
+
+After a game's analysis is stored, the worker runs the puzzle detector on it
+(`app/detector.py`: a pure function of the stored analysis, no engine or DB). For each of
+**my** moves it converts evals to win% (Lichess's formula; mate = 100/0, from my POV) and
+makes a puzzle when:
+
+- my move lost >= 20 win% vs the engine's best move,
+- the best move beats the 2nd-best line by >= 15 win% (a unique answer),
+- the game wasn't already decided (my win% within 10..90),
+- it's past ply 8, and I had >= 10s on the clock (when known).
+
+Type: **missed opportunity** if the opponent's previous move cost them >= 20 win% and my
+reply didn't punish it (then "already decided" is judged before *their* mistake, so "they
+hung a piece and I didn't take it" counts); otherwise **blunder**. If both apply it's a
+missed opportunity. Thresholds live in `DetectorConfig`; change them (or the rules) and bump
+`DETECTOR_VERSION`, then re-run over everything (no Stockfish needed):
+
+```powershell
+cd backend
+uv run python -m app.detect --all          # or --game 12 34
+```
+
+Re-runs upsert on (game, ply), so puzzle ids stay stable; puzzles no longer detected are
+removed. Review the output on the hidden page **http://localhost:5173/review**.
 
 ## Tests and checks
 

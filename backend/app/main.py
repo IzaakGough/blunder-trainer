@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db import get_engine
-from app.routers import analysis, games, settings
+from app.routers import analysis, games, puzzles, settings
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -44,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(settings.router)
     app.include_router(games.router)
     app.include_router(analysis.router)
+    app.include_router(puzzles.router)
     return app
 
 

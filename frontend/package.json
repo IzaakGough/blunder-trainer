@@ -15,6 +15,7 @@
   "dependencies": {
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
+    "react-chessboard": "^5.12.4",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {

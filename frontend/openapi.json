@@ -298,6 +298,83 @@
           }
         }
       }
+    },
+    "/api/puzzles": {
+      "get": {
+        "tags": [
+          "puzzles"
+        ],
+        "summary": "Listpuzzles",
+        "description": "Detected puzzles, newest game first (the hidden review page).",
+        "operationId": "listPuzzles",
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "blunder",
+                    "missed_opportunity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PuzzlesPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -583,6 +660,170 @@
           "initial_max_games"
         ],
         "title": "ImportSettingsBody"
+      },
+      "PuzzleSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "game_id": {
+            "type": "integer",
+            "title": "Game Id"
+          },
+          "ply": {
+            "type": "integer",
+            "title": "Ply"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "blunder",
+              "missed_opportunity"
+            ],
+            "title": "Type"
+          },
+          "fen": {
+            "type": "string",
+            "title": "Fen"
+          },
+          "my_color": {
+            "type": "string",
+            "enum": [
+              "white",
+              "black"
+            ],
+            "title": "My Color"
+          },
+          "best_move_uci": {
+            "type": "string",
+            "title": "Best Move Uci"
+          },
+          "best_move_san": {
+            "type": "string",
+            "title": "Best Move San"
+          },
+          "best_line": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Best Line"
+          },
+          "played_move_uci": {
+            "type": "string",
+            "title": "Played Move Uci"
+          },
+          "played_move_san": {
+            "type": "string",
+            "title": "Played Move San"
+          },
+          "win_before": {
+            "type": "number",
+            "title": "Win Before"
+          },
+          "win_after_played": {
+            "type": "number",
+            "title": "Win After Played"
+          },
+          "win_after_best": {
+            "type": "number",
+            "title": "Win After Best"
+          },
+          "prev_move_uci": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Move Uci"
+          },
+          "detector_version": {
+            "type": "integer",
+            "title": "Detector Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "game_url": {
+            "type": "string",
+            "title": "Game Url"
+          },
+          "lichess_url": {
+            "type": "string",
+            "title": "Lichess Url"
+          },
+          "played_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Played At"
+          },
+          "opponent_name": {
+            "type": "string",
+            "title": "Opponent Name"
+          },
+          "time_control": {
+            "type": "string",
+            "title": "Time Control"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "game_id",
+          "ply",
+          "type",
+          "fen",
+          "my_color",
+          "best_move_uci",
+          "best_move_san",
+          "best_line",
+          "played_move_uci",
+          "played_move_san",
+          "win_before",
+          "win_after_played",
+          "win_after_best",
+          "prev_move_uci",
+          "detector_version",
+          "created_at",
+          "game_url",
+          "lichess_url",
+          "played_at",
+          "opponent_name",
+          "time_control"
+        ],
+        "title": "PuzzleSummary"
+      },
+      "PuzzlesPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "detector_version": {
+            "type": "integer",
+            "title": "Detector Version"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PuzzleSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "detector_version",
+          "items"
+        ],
+        "title": "PuzzlesPage"
       },
       "SourceBackfillResult": {
         "properties": {

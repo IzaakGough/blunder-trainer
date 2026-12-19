@@ -153,6 +153,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/puzzles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listpuzzles
+         * @description Detected puzzles, newest game first (the hidden review page).
+         */
+        get: operations["listPuzzles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -252,6 +272,74 @@ export interface components {
             initial_days: number;
             /** Initial Max Games */
             initial_max_games: number;
+        };
+        /** PuzzleSummary */
+        PuzzleSummary: {
+            /** Id */
+            id: number;
+            /** Game Id */
+            game_id: number;
+            /** Ply */
+            ply: number;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "blunder" | "missed_opportunity";
+            /** Fen */
+            fen: string;
+            /**
+             * My Color
+             * @enum {string}
+             */
+            my_color: "white" | "black";
+            /** Best Move Uci */
+            best_move_uci: string;
+            /** Best Move San */
+            best_move_san: string;
+            /** Best Line */
+            best_line: string[];
+            /** Played Move Uci */
+            played_move_uci: string;
+            /** Played Move San */
+            played_move_san: string;
+            /** Win Before */
+            win_before: number;
+            /** Win After Played */
+            win_after_played: number;
+            /** Win After Best */
+            win_after_best: number;
+            /** Prev Move Uci */
+            prev_move_uci: string | null;
+            /** Detector Version */
+            detector_version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Game Url */
+            game_url: string;
+            /** Lichess Url */
+            lichess_url: string;
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
+            /** Opponent Name */
+            opponent_name: string;
+            /** Time Control */
+            time_control: string;
+        };
+        /** PuzzlesPage */
+        PuzzlesPage: {
+            /** Total */
+            total: number;
+            /** Detector Version */
+            detector_version: number;
+            /** Items */
+            items: components["schemas"]["PuzzleSummary"][];
         };
         /** SourceBackfillResult */
         SourceBackfillResult: {
@@ -567,6 +655,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalysisProgress"];
+                };
+            };
+        };
+    };
+    listPuzzles: {
+        parameters: {
+            query?: {
+                type?: ("blunder" | "missed_opportunity") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PuzzlesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

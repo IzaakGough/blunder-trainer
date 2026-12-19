@@ -162,3 +162,38 @@ class PlyAnalysis(UserOwnedMixin, Base):
     lines: Mapped[list[dict]] = mapped_column(JSONB)
     # Mover's clock (seconds) just before this move; NULL if unknown.
     clock_before: Mapped[float | None] = mapped_column(Float)
+
+
+class Puzzle(UserOwnedMixin, Base):
+    """A puzzle found by the detector (app/detector.py) in one of my games.
+
+    Keyed on (game_id, ply): re-running the detector UPSERTS on that key, so a puzzle's `id`
+    is stable across re-runs and future rows referencing it (SRS state, attempts) survive.
+    Puzzles the current detector no longer produces for a game are deleted.
+    Win% values are from my POV, 0..100.
+    """
+
+    __tablename__ = "puzzles"
+    __table_args__ = (
+        UniqueConstraint("game_id", "ply"),
+        CheckConstraint("type IN ('blunder', 'missed_opportunity')", name="puzzles_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), index=True)
+    ply: Mapped[int]  # my ply (1-based) whose position is the puzzle
+    type: Mapped[str] = mapped_column(String(20))
+    fen: Mapped[str] = mapped_column(String(100))  # position before my move; I am to move
+    my_color: Mapped[str] = mapped_column(String(5))
+    best_move_uci: Mapped[str] = mapped_column(String(5))
+    best_move_san: Mapped[str] = mapped_column(String(10))
+    best_line: Mapped[list[str]] = mapped_column(JSONB)  # engine PV (UCI), best move first
+    played_move_uci: Mapped[str] = mapped_column(String(5))
+    played_move_san: Mapped[str] = mapped_column(String(10))
+    win_before: Mapped[float] = mapped_column(Float)
+    win_after_played: Mapped[float] = mapped_column(Float)
+    win_after_best: Mapped[float] = mapped_column(Float)
+    prev_move_uci: Mapped[str | None] = mapped_column(String(5))  # opponent's move into it
+    detector_version: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
