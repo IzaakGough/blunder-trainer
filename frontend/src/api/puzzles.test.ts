@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './client'
-import { fetchPuzzles, uciSquares } from './puzzles'
+import { fetchPuzzles, reportPuzzle, restorePuzzle, uciSquares } from './puzzles'
 
 describe('puzzles api', () => {
   it('lists puzzles via GET /api/puzzles with filters', async () => {
@@ -17,6 +17,21 @@ describe('puzzles api', () => {
       fetch: async () => new Response(null, { status: 500 }),
     })
     await expect(fetchPuzzles({}, client)).rejects.toThrow('Could not load puzzles')
+  })
+
+  it('reports via PUT and restores via DELETE /api/puzzles/{id}/report', async () => {
+    const report = { puzzle_id: 7, reported_at: null, report_reason: null }
+    const fetchMock = vi.fn(async (_req: Request) => Response.json(report))
+    const client = createApiClient({ baseUrl: 'http://test', fetch: fetchMock })
+    await reportPuzzle(7, 'Ambiguous', client)
+    const put = fetchMock.mock.calls[0][0]
+    expect([put.method, put.url]).toEqual(['PUT', 'http://test/api/puzzles/7/report'])
+    expect(await put.json()).toEqual({ reason: 'Ambiguous' })
+    await reportPuzzle(7, undefined, client)
+    expect(await fetchMock.mock.calls[1][0].json()).toEqual({ reason: null })
+    await expect(restorePuzzle(7, client)).resolves.toEqual(report)
+    const del = fetchMock.mock.calls[2][0]
+    expect([del.method, del.url]).toEqual(['DELETE', 'http://test/api/puzzles/7/report'])
   })
 
   it('splits UCI moves into arrow squares', () => {

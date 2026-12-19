@@ -389,6 +389,24 @@
             }
           },
           {
+            "name": "reported",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: reported only; false: unreported only",
+              "title": "Reported"
+            },
+            "description": "true: reported only; false: unreported only"
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -525,6 +543,100 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Attempt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/puzzles/{puzzle_id}/report": {
+      "put": {
+        "tags": [
+          "puzzles"
+        ],
+        "summary": "Reportpuzzle",
+        "description": "Report a bad puzzle: hides it from all training queues until restored. Records no\nattempt and leaves its SRS state alone. Idempotent: reporting again keeps the original\n`reported_at` and replaces the reason (if one is given).",
+        "operationId": "reportPuzzle",
+        "parameters": [
+          {
+            "name": "puzzle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Puzzle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PuzzleReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "puzzles"
+        ],
+        "summary": "Restorepuzzle",
+        "description": "Clear a report: the puzzle returns to the queues with its SRS state intact.\nIdempotent.",
+        "operationId": "restorePuzzle",
+        "parameters": [
+          {
+            "name": "puzzle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Puzzle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PuzzleReport"
                 }
               }
             }
@@ -1030,6 +1142,44 @@
         ],
         "title": "Progress"
       },
+      "PuzzleReport": {
+        "properties": {
+          "puzzle_id": {
+            "type": "integer",
+            "title": "Puzzle Id"
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "report_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "puzzle_id",
+          "reported_at",
+          "report_reason"
+        ],
+        "title": "PuzzleReport"
+      },
       "PuzzleSummary": {
         "properties": {
           "id": {
@@ -1144,6 +1294,29 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "reported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "report_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Reason"
+          },
           "game_url": {
             "type": "string",
             "title": "Game Url"
@@ -1187,6 +1360,8 @@
           "line",
           "line_version",
           "created_at",
+          "reported_at",
+          "report_reason",
           "game_url",
           "lichess_url",
           "played_at",
@@ -1220,6 +1395,24 @@
           "items"
         ],
         "title": "PuzzlesPage"
+      },
+      "ReportIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "title": "ReportIn"
       },
       "SourceBackfillResult": {
         "properties": {
@@ -1443,6 +1636,29 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "reported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "report_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Reason"
+          },
           "game_url": {
             "type": "string",
             "title": "Game Url"
@@ -1497,6 +1713,8 @@
           "line",
           "line_version",
           "created_at",
+          "reported_at",
+          "report_reason",
           "game_url",
           "lichess_url",
           "played_at",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
-import { uciSquares, type PuzzleType } from './api/puzzles'
+import { uciSquares, type PuzzleReport, type PuzzleType } from './api/puzzles'
 import {
   fetchNextPuzzle,
   formatDueIn,
@@ -22,6 +22,7 @@ import {
   toSolvePuzzle,
   type SolveState,
 } from './train/solve'
+import { ReportPuzzle } from './ReportPuzzle'
 
 const TYPE_LABELS: Record<PuzzleType, string> = {
   blunder: 'Blunder',
@@ -52,6 +53,7 @@ export function TrainPage() {
   const [saveError, setSaveError] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [autoplay, setAutoplay] = useState(false)
+  const [reported, setReported] = useState<PuzzleReport | null>(null)
   const loadSeq = useRef(0)
 
   const request = useCallback((exclude?: number) => {
@@ -171,6 +173,7 @@ export function TrainPage() {
     setLoadError(false)
     setNotice(null)
     setAutoplay(false)
+    setReported(null)
     request(puzzle?.id)
   }, [request, puzzle])
 
@@ -180,6 +183,7 @@ export function TrainPage() {
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+      if (target?.closest?.('.report-puzzle')) return // Enter there picks a report reason
       // Enter is handled here even when the Next button has focus (preventDefault stops the
       // native click, so it loads once): the board's drag library can swallow that click.
       const last = finished ? timeline.frames.length - 1 : timeline.puzzleIndex
@@ -244,6 +248,8 @@ export function TrainPage() {
           <button type="button" disabled={!solve} onClick={reveal}>
             Show solution
           </button>
+          {/* Reporting while solving skips the puzzle: no attempt, schedule untouched. */}
+          <ReportPuzzle key={puzzle.id} puzzleId={puzzle.id} onReported={next} />
         </div>
       )}
       {!finished && notice && (
@@ -252,7 +258,14 @@ export function TrainPage() {
         </p>
       )}
       {finished && solve && (
-        <RevealPanel puzzle={puzzle} solve={solve} saved={saved} onNext={next} />
+        <RevealPanel
+          puzzle={puzzle}
+          solve={solve}
+          saved={saved}
+          reported={reported}
+          onReported={setReported}
+          onNext={next}
+        />
       )}
       {saveError && <p className="error">Could not save this attempt.</p>}
       <p className="muted hint">← → step through moves{finished ? ' · Enter: next puzzle' : ''}</p>
@@ -302,11 +315,15 @@ function RevealPanel({
   puzzle: p,
   solve,
   saved,
+  reported,
+  onReported,
   onNext,
 }: {
   puzzle: TrainingPuzzle
   solve: SolveState
   saved: Attempt | null
+  reported: PuzzleReport | null
+  onReported: (report: PuzzleReport) => void
   onNext: () => void
 }) {
   const result = solve.result ?? 'revealed'
@@ -332,10 +349,17 @@ function RevealPanel({
         </span>{' '}
         · <a href={p.lichess_url}>View move on Lichess</a>
       </p>
-      {saved && <p className="next-due">See again {formatDueIn(saved.next_due)}</p>}
+      {saved && !reported && (
+        <p className="next-due">See again {formatDueIn(saved.next_due)}</p>
+      )}
       <button type="button" onClick={onNext} autoFocus>
         Next puzzle
-      </button>
+      </button>{' '}
+      {reported ? (
+        <p className="reported">Reported: hidden from training (restore it on /review).</p>
+      ) : (
+        <ReportPuzzle key={p.id} puzzleId={p.id} onReported={onReported} />
+      )}
     </div>
   )
 }

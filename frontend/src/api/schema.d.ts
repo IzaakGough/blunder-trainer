@@ -232,6 +232,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/puzzles/{puzzle_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reportpuzzle
+         * @description Report a bad puzzle: hides it from all training queues until restored. Records no
+         *     attempt and leaves its SRS state alone. Idempotent: reporting again keeps the original
+         *     `reported_at` and replaces the reason (if one is given).
+         */
+        put: operations["reportPuzzle"];
+        post?: never;
+        /**
+         * Restorepuzzle
+         * @description Clear a report: the puzzle returns to the queues with its SRS state intact.
+         *     Idempotent.
+         */
+        delete: operations["restorePuzzle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -416,6 +443,15 @@ export interface components {
             /** Puzzles Total */
             puzzles_total: number;
         };
+        /** PuzzleReport */
+        PuzzleReport: {
+            /** Puzzle Id */
+            puzzle_id: number;
+            /** Reported At */
+            reported_at: string | null;
+            /** Report Reason */
+            report_reason: string | null;
+        };
         /** PuzzleSummary */
         PuzzleSummary: {
             /** Id */
@@ -465,6 +501,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Reported At */
+            reported_at: string | null;
+            /** Report Reason */
+            report_reason: string | null;
             /** Game Url */
             game_url: string;
             /** Lichess Url */
@@ -487,6 +527,11 @@ export interface components {
             detector_version: number;
             /** Items */
             items: components["schemas"]["PuzzleSummary"][];
+        };
+        /** ReportIn */
+        ReportIn: {
+            /** Reason */
+            reason?: string | null;
         };
         /** SourceBackfillResult */
         SourceBackfillResult: {
@@ -575,6 +620,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Reported At */
+            reported_at: string | null;
+            /** Report Reason */
+            report_reason: string | null;
             /** Game Url */
             game_url: string;
             /** Lichess Url */
@@ -941,6 +990,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: ("blunder" | "missed_opportunity") | null;
+                /** @description true: reported only; false: unreported only */
+                reported?: boolean | null;
                 limit?: number;
                 offset?: number;
             };
@@ -1024,6 +1075,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Attempt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reportPuzzle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                puzzle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PuzzleReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restorePuzzle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                puzzle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PuzzleReport"];
                 };
             };
             /** @description Validation Error */

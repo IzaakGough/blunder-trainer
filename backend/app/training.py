@@ -5,7 +5,7 @@ NEW puzzles (never attempted; most severe blunder first, then most recent game).
 "Today" is the owner's local day in `TrainingSettings.timezone`.
 
 All selection goes through `daily_session`; which puzzles may appear at all is decided by
-`_eligible` (extend it to hide reported / retired puzzles), and the review order by
+`_eligible` (it hides reported puzzles; extend it to hide retired ones), and the review order by
 `_review_order` (extend it to boost repeat mistakes).
 """
 
@@ -73,8 +73,10 @@ class Selection:
 
 
 def _eligible(user_id: int) -> list[ColumnElement[bool]]:
-    """Puzzles that may appear in the session at all (#10/#12: add retired/reported)."""
-    return [Puzzle.user_id == user_id]
+    """Puzzles that may appear in training at all: mine, not reported as bad (#12).
+
+    #10 (free practice) reuses this; add retired puzzles here."""
+    return [Puzzle.user_id == user_id, Puzzle.reported_at.is_(None)]
 
 
 def _review_order() -> list:

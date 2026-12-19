@@ -172,6 +172,11 @@ class Puzzle(UserOwnedMixin, Base):
     is stable across re-runs and future rows referencing it (SRS state, attempts) survive.
     Puzzles the current detector no longer produces for a game are deleted.
     Win% values are from my POV, 0..100.
+
+    Reports (#12): `reported_at` set = I flagged it as a bad puzzle (optional short
+    `report_reason`); it is hidden from every training queue (app.training._eligible) until
+    restored (both cleared). Detector re-runs only refresh detector fields, so a report
+    survives on puzzles that are still detected.
     """
 
     __tablename__ = "puzzles"
@@ -204,6 +209,8 @@ class Puzzle(UserOwnedMixin, Base):
     # while the puzzle's `fen` and `best_move_uci` are unchanged, else resets it to NULL.
     line: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))
     line_version: Mapped[int | None]
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    report_reason: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

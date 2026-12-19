@@ -191,3 +191,28 @@ td[data-analysis='failed'] {
   font-weight: 600;
   color: #b26a00;
 }
+
+.report-puzzle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.report-puzzle form {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.reported {
+  font-style: italic;
+}
+
+.puzzle-card[data-reported='true'] {
+  outline: 2px solid #c62828;
+}
+
+.puzzle-card .report-flag {
+  color: #c62828;
+  font-weight: 600;
+}

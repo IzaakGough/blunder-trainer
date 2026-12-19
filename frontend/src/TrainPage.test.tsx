@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reportPuzzle } from './api/puzzles'
 import {
   fetchNextPuzzle,
   recordAttempt,
@@ -17,6 +18,10 @@ vi.mock('./api/train', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api/train')>()),
   fetchNextPuzzle: vi.fn(),
   recordAttempt: vi.fn(),
+}))
+vi.mock('./api/puzzles', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/puzzles')>()),
+  reportPuzzle: vi.fn(),
 }))
 
 type BoardOptions = {
@@ -37,6 +42,7 @@ vi.mock('react-chessboard', () => ({
 
 const mockNext = vi.mocked(fetchNextPuzzle)
 const mockRecord = vi.mocked(recordAttempt)
+const mockReport = vi.mocked(reportPuzzle)
 
 const PRE = 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3'
 const FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4'
@@ -62,6 +68,8 @@ const puzzle: TrainingPuzzle = {
   line: null,
   line_version: null,
   created_at: '2026-12-19T10:00:00Z',
+  reported_at: null,
+  report_reason: null,
   game_url: 'https://lichess.org/abcd1234',
   lichess_url: 'https://lichess.org/abcd1234#7',
   played_at: new Date(Date.now() - 15 * 86_400_000).toISOString(),
@@ -112,6 +120,11 @@ describe('TrainPage', () => {
     board = undefined as unknown as BoardOptions
     mockNext.mockReset().mockResolvedValue(next(puzzle))
     mockRecord.mockReset().mockImplementation(async (_id, result) => saved(result))
+    mockReport.mockReset().mockImplementation(async (id, reason) => ({
+      puzzle_id: id,
+      reported_at: new Date().toISOString(),
+      report_reason: reason ?? null,
+    }))
   })
 
   it('shows only the game caption before solving, never the puzzle type', async () => {
@@ -210,6 +223,48 @@ describe('TrainPage', () => {
     expect(board.arrows).toEqual([])
     await userEvent.keyboard('{ArrowLeft}')
     expect(board.arrows).toHaveLength(2)
+  })
+
+  it('reporting while solving skips to the next puzzle without recording an attempt', async () => {
+    render(<TrainPage />)
+    await ready()
+    await userEvent.click(screen.getByRole('button', { name: 'Report bad puzzle' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Not a real tactic' }))
+    expect(mockReport).toHaveBeenCalledWith(7, 'Not a real tactic')
+    await waitFor(() => expect(mockNext).toHaveBeenLastCalledWith(7))
+    expect(mockNext).toHaveBeenCalledTimes(2)
+    expect(mockRecord).not.toHaveBeenCalled()
+  })
+
+  it('reports from the reveal panel with a typed reason (or none), then Next still works', async () => {
+    render(<TrainPage />)
+    await ready()
+    drop('h5', 'f7')
+    await screen.findByText('See again in 4 days')
+    await userEvent.click(screen.getByRole('button', { name: 'Report bad puzzle' }))
+    await userEvent.type(screen.getByLabelText('Other reason'), 'engine line is odd')
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }))
+    expect(mockReport).toHaveBeenCalledWith(7, 'engine line is odd')
+    expect(await screen.findByText(/Reported: hidden from training/)).toBeInTheDocument()
+    expect(screen.queryByText(/See again/)).not.toBeInTheDocument()
+    expect(mockNext).toHaveBeenCalledTimes(1) // stays on the reveal panel
+    await userEvent.click(screen.getByRole('button', { name: 'Next puzzle' }))
+    await waitFor(() => expect(mockNext).toHaveBeenCalledTimes(2))
+    await ready()
+    expect(screen.queryByText(/Reported:/)).not.toBeInTheDocument()
+  })
+
+  it('reports without a reason and shows an error if reporting fails', async () => {
+    mockReport.mockRejectedValueOnce(new Error('500'))
+    render(<TrainPage />)
+    await ready()
+    await userEvent.click(screen.getByRole('button', { name: 'Report bad puzzle' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }))
+    expect(mockReport).toHaveBeenCalledWith(7, undefined)
+    expect(await screen.findByText('Could not report this puzzle.')).toBeInTheDocument()
+    expect(mockNext).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Report bad puzzle' })).toBeInTheDocument()
   })
 
   it('says when there are no puzzles', async () => {

@@ -51,6 +51,8 @@ class PuzzleSummary(BaseModel):
     line: list[LineStep] | None
     line_version: int | None
     created_at: datetime
+    reported_at: datetime | None  # set = reported as a bad puzzle; hidden from training
+    report_reason: str | None
     # From the game:
     game_url: str
     lichess_url: str  # the game at this ply
@@ -69,6 +71,9 @@ class PuzzlesPage(BaseModel):
 def list_puzzles(
     session: Annotated[Session, Depends(get_db)],
     type: Annotated[PuzzleTypeName | None, Query()] = None,
+    reported: Annotated[
+        bool | None, Query(description="true: reported only; false: unreported only")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PuzzlesPage:
@@ -76,6 +81,8 @@ def list_puzzles(
     where = [Puzzle.user_id == DEFAULT_USER_ID]
     if type is not None:
         where.append(Puzzle.type == type)
+    if reported is not None:
+        where.append(Puzzle.reported_at.is_not(None) if reported else Puzzle.reported_at.is_(None))
     total = session.scalar(select(func.count()).select_from(Puzzle).where(*where)) or 0
     rows = session.execute(
         select(Puzzle, Game)
@@ -110,6 +117,8 @@ def _summary(p: Puzzle, g: Game) -> PuzzleSummary:
         line=[LineStep(**s) for s in p.line] if p.line else None,
         line_version=p.line_version,
         created_at=p.created_at,
+        reported_at=p.reported_at,
+        report_reason=p.report_reason,
         game_url=g.url,
         lichess_url=f"{g.url}#{p.ply}",
         played_at=g.played_at,
@@ -209,9 +218,7 @@ def post_attempt(
 ) -> Attempt:
     """Record one solve attempt ('revealed' = pressed "Show solution", a fail), grade it
     automatically and reschedule the puzzle (FSRS)."""
-    puzzle = session.get(Puzzle, puzzle_id)
-    if puzzle is None or puzzle.user_id != DEFAULT_USER_ID:
-        raise HTTPException(status_code=404, detail="Puzzle not found")
+    puzzle = _my_puzzle(session, puzzle_id)
     attempt, srs = record_attempt(
         session, puzzle, body.result, body.time_taken_ms, had_alternative=body.had_alternative
     )
@@ -227,3 +234,53 @@ def post_attempt(
         next_due=srs.due,
         interval_days=round(interval_days(srs), 2),
     )
+
+
+class ReportIn(BaseModel):
+    # Optional short reason, e.g. "wrong solution", "not a real tactic", "ambiguous".
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class PuzzleReport(BaseModel):
+    puzzle_id: int
+    reported_at: datetime | None  # None = not reported (restored)
+    report_reason: str | None
+
+
+def _my_puzzle(session: Session, puzzle_id: int) -> Puzzle:
+    puzzle = session.get(Puzzle, puzzle_id)
+    if puzzle is None or puzzle.user_id != DEFAULT_USER_ID:
+        raise HTTPException(status_code=404, detail="Puzzle not found")
+    return puzzle
+
+
+def _report(p: Puzzle) -> PuzzleReport:
+    return PuzzleReport(puzzle_id=p.id, reported_at=p.reported_at, report_reason=p.report_reason)
+
+
+@router.put("/puzzles/{puzzle_id}/report", response_model=PuzzleReport, name="reportPuzzle")
+def report_puzzle(
+    puzzle_id: int, body: ReportIn, session: Annotated[Session, Depends(get_db)]
+) -> PuzzleReport:
+    """Report a bad puzzle: hides it from all training queues until restored. Records no
+    attempt and leaves its SRS state alone. Idempotent: reporting again keeps the original
+    `reported_at` and replaces the reason (if one is given)."""
+    puzzle = _my_puzzle(session, puzzle_id)
+    if puzzle.reported_at is None:
+        puzzle.reported_at = datetime.now(UTC)
+    reason = (body.reason or "").strip()
+    if reason:
+        puzzle.report_reason = reason
+    session.commit()
+    return _report(puzzle)
+
+
+@router.delete("/puzzles/{puzzle_id}/report", response_model=PuzzleReport, name="restorePuzzle")
+def restore_puzzle(puzzle_id: int, session: Annotated[Session, Depends(get_db)]) -> PuzzleReport:
+    """Clear a report: the puzzle returns to the queues with its SRS state intact.
+    Idempotent."""
+    puzzle = _my_puzzle(session, puzzle_id)
+    puzzle.reported_at = None
+    puzzle.report_reason = None
+    session.commit()
+    return _report(puzzle)
