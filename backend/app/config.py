@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Lease expiries before a job is marked failed instead of re-queued.
     job_max_attempts: int = Field(default=3, ge=1)
 
+    # Automatic grading of trainer attempts (app/srs.py): a clean solve faster than
+    # `grade_fast_ms` is Easy; a solve slower than `grade_slow_ms` is Hard.
+    grade_fast_ms: int = Field(default=10_000, ge=0)
+    grade_slow_ms: int = Field(default=60_000, ge=0)
+
 
 @lru_cache
 def get_settings() -> Settings:

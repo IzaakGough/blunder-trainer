@@ -24,7 +24,9 @@ from tests.test_jobs import add_games, make_worker
 def clean_db(db_engine: Engine) -> Iterator[Engine]:
     def reset() -> None:
         with db_engine.begin() as conn:
-            conn.execute(text("TRUNCATE games, import_settings, sync_state CASCADE"))
+            conn.execute(
+                text("TRUNCATE games, import_settings, sync_state, training_settings CASCADE")
+            )
 
     reset()
     yield db_engine

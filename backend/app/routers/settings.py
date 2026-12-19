@@ -1,13 +1,16 @@
+from functools import cache
 from typing import Annotated
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.importers import Speed
 from app.models import DEFAULT_USER_ID, User
 from app.sync import get_import_settings
+from app.training import get_training_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -57,3 +60,42 @@ def update_settings(
     session.add(s)
     session.commit()
     return _read(session, user_id)
+
+
+class TrainingSettingsBody(BaseModel):
+    new_per_day: int = Field(ge=0, le=500, description="New puzzles introduced per day")
+    timezone: str = Field(description="IANA timezone deciding where 'today' starts")
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, v: str) -> str:
+        if v not in _timezones():
+            raise ValueError("unknown timezone")
+        return v
+
+
+@cache
+def _timezones() -> set[str]:
+    return available_timezones()
+
+
+def _read_training(session: Session, user_id: int) -> TrainingSettingsBody:
+    s = get_training_settings(session, user_id)
+    return TrainingSettingsBody(new_per_day=s.new_per_day, timezone=s.timezone)
+
+
+@router.get("/training", response_model=TrainingSettingsBody, name="getTrainingSettings")
+def get_training(session: Annotated[Session, Depends(get_db)]) -> TrainingSettingsBody:
+    return _read_training(session, DEFAULT_USER_ID)
+
+
+@router.put("/training", response_model=TrainingSettingsBody, name="updateTrainingSettings")
+def update_training(
+    body: TrainingSettingsBody, session: Annotated[Session, Depends(get_db)]
+) -> TrainingSettingsBody:
+    s = get_training_settings(session, DEFAULT_USER_ID)
+    s.new_per_day = body.new_per_day
+    s.timezone = body.timezone
+    session.add(s)
+    session.commit()
+    return _read_training(session, DEFAULT_USER_ID)

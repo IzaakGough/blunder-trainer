@@ -1,7 +1,14 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchNextPuzzle, recordAttempt, type TrainingPuzzle } from './api/train'
+import {
+  fetchNextPuzzle,
+  recordAttempt,
+  type Attempt,
+  type NextPuzzle,
+  type SessionProgress,
+  type TrainingPuzzle,
+} from './api/train'
 import App from './App'
 import { TrainPage } from './TrainPage'
 
@@ -59,6 +66,31 @@ const puzzle: TrainingPuzzle = {
   time_control: '180+2',
 }
 
+const progress: SessionProgress = {
+  reviews_done: 3,
+  reviews_total: 8,
+  new_done: 2,
+  new_total: 10,
+  new_per_day: 10,
+  due_tomorrow: 4,
+  puzzles_total: 40,
+}
+const next = (p: TrainingPuzzle | null, extra: Partial<SessionProgress> = {}): NextPuzzle => ({
+  puzzle: p,
+  kind: p ? 'review' : null,
+  progress: { ...progress, ...extra },
+})
+const saved = (result: Attempt['result']): Attempt => ({
+  id: 1,
+  puzzle_id: 7,
+  result,
+  time_taken_ms: 1000,
+  grade: result === 'correct' ? 'easy' : 'again',
+  created_at: new Date().toISOString(),
+  next_due: new Date(Date.now() + 4 * 86_400_000).toISOString(),
+  interval_days: 4,
+})
+
 function drop(from: string, to: string): boolean {
   let ok = false
   act(() => {
@@ -74,8 +106,8 @@ async function ready() {
 describe('TrainPage', () => {
   beforeEach(() => {
     board = undefined as unknown as BoardOptions
-    mockNext.mockReset().mockResolvedValue(puzzle)
-    mockRecord.mockReset().mockResolvedValue()
+    mockNext.mockReset().mockResolvedValue(next(puzzle))
+    mockRecord.mockReset().mockImplementation(async (_id, result) => saved(result))
   })
 
   it('shows only the game caption before solving, never the puzzle type', async () => {
@@ -87,6 +119,7 @@ describe('TrainPage', () => {
     expect(board.boardOrientation).toBe('white')
     expect(board.position).toBe(FEN)
     expect(board.arrows).toEqual([])
+    expect(screen.getByLabelText('Session progress')).toHaveTextContent('Reviews 3/8 · New 2/10')
   })
 
   it('a correct move solves it and reveals the game move, arrows, type and link', async () => {
@@ -108,6 +141,7 @@ describe('TrainPage', () => {
     ])
     expect(board.allowDragging).toBe(false)
     expect(mockRecord).toHaveBeenCalledWith(7, 'correct', expect.any(Number))
+    expect(await screen.findByText('See again in 4 days')).toBeInTheDocument()
   })
 
   it('a wrong move fails; illegal moves snap back', async () => {
@@ -145,11 +179,13 @@ describe('TrainPage', () => {
   })
 
   it('animates the opponent move in, and arrow keys step through the position', async () => {
-    mockNext.mockResolvedValue({
-      ...puzzle,
-      prev_fen: PRE,
-      best_line: ['h5f7'],
-    })
+    mockNext.mockResolvedValue(
+      next({
+        ...puzzle,
+        prev_fen: PRE,
+        best_line: ['h5f7'],
+      }),
+    )
     render(<TrainPage />)
     await waitFor(() => expect(board?.position).toBe(PRE))
     expect(board.allowDragging).toBe(false)
@@ -171,15 +207,34 @@ describe('TrainPage', () => {
   })
 
   it('says when there are no puzzles', async () => {
-    mockNext.mockResolvedValue(null)
+    mockNext.mockResolvedValue(next(null, { puzzles_total: 0 }))
     render(<TrainPage />)
     expect(await screen.findByText(/No puzzles yet/)).toBeInTheDocument()
+  })
+
+  it("says when today's session is done, with tomorrow's due count", async () => {
+    mockNext.mockResolvedValue(next(null, { reviews_done: 8, new_done: 10 }))
+    render(<TrainPage />)
+    expect(await screen.findByText("Today's session is done")).toBeInTheDocument()
+    expect(
+      screen.getByText(/You trained 18 puzzles today\. Tomorrow: 4 reviews due \+ up to 10 new\./),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Free practice/)).toBeInTheDocument()
+  })
+
+  it('does not show the next due date if saving failed', async () => {
+    mockRecord.mockRejectedValue(new Error('500'))
+    render(<TrainPage />)
+    await ready()
+    drop('h5', 'f7')
+    expect(await screen.findByText('Could not save this attempt.')).toBeInTheDocument()
+    expect(screen.queryByText(/See again/)).not.toBeInTheDocument()
   })
 })
 
 describe('App navigation', () => {
   beforeEach(() => {
-    mockNext.mockReset().mockResolvedValue(null)
+    mockNext.mockReset().mockResolvedValue(next(null, { puzzles_total: 0 }))
   })
 
   it('links Games and Train (not Review) and renders the Train page', async () => {

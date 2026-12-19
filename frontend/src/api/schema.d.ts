@@ -39,6 +39,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/training": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gettrainingsettings */
+        get: operations["getTrainingSettings"];
+        /** Updatetrainingsettings */
+        put: operations["updateTrainingSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/games": {
         parameters: {
             query?: never;
@@ -182,7 +200,7 @@ export interface paths {
         };
         /**
          * Getnextpuzzle
-         * @description The next puzzle to train: unattempted first, then random (see app/training.py).
+         * @description Next puzzle of today's session: due reviews, then capped new ones (app/training.py).
          */
         get: operations["getNextPuzzle"];
         put?: never;
@@ -204,7 +222,8 @@ export interface paths {
         put?: never;
         /**
          * Recordattempt
-         * @description Record one solve attempt ('revealed' = pressed "Show solution", a fail).
+         * @description Record one solve attempt ('revealed' = pressed "Show solution", a fail), grade it
+         *     automatically and reschedule the puzzle (FSRS).
          */
         post: operations["recordAttempt"];
         delete?: never;
@@ -244,10 +263,22 @@ export interface components {
             /** Time Taken Ms */
             time_taken_ms: number;
             /**
+             * Grade
+             * @enum {string}
+             */
+            grade: "again" | "hard" | "good" | "easy";
+            /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Next Due
+             * Format: date-time
+             */
+            next_due: string;
+            /** Interval Days */
+            interval_days: number;
         };
         /** AttemptIn */
         AttemptIn: {
@@ -258,6 +289,11 @@ export interface components {
             result: "correct" | "failed" | "revealed";
             /** Time Taken Ms */
             time_taken_ms: number;
+            /**
+             * Had Alternative
+             * @default false
+             */
+            had_alternative: boolean;
         };
         /** BackfillResponse */
         BackfillResponse: {
@@ -345,6 +381,26 @@ export interface components {
         /** NextPuzzle */
         NextPuzzle: {
             puzzle: components["schemas"]["TrainingPuzzle"] | null;
+            /** Kind */
+            kind: ("review" | "new") | null;
+            progress: components["schemas"]["Progress"];
+        };
+        /** Progress */
+        Progress: {
+            /** Reviews Done */
+            reviews_done: number;
+            /** Reviews Total */
+            reviews_total: number;
+            /** New Done */
+            new_done: number;
+            /** New Total */
+            new_total: number;
+            /** New Per Day */
+            new_per_day: number;
+            /** Due Tomorrow */
+            due_tomorrow: number;
+            /** Puzzles Total */
+            puzzles_total: number;
         };
         /** PuzzleSummary */
         PuzzleSummary: {
@@ -513,6 +569,19 @@ export interface components {
             /** Prev Fen */
             prev_fen: string | null;
         };
+        /** TrainingSettingsBody */
+        TrainingSettingsBody: {
+            /**
+             * New Per Day
+             * @description New puzzles introduced per day
+             */
+            new_per_day: number;
+            /**
+             * Timezone
+             * @description IANA timezone deciding where 'today' starts
+             */
+            timezone: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -595,6 +664,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportSettingsBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getTrainingSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingSettingsBody"];
+                };
+            };
+        };
+    };
+    updateTrainingSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingSettingsBody"];
                 };
             };
             /** @description Validation Error */

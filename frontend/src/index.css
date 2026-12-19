@@ -139,6 +139,16 @@ td[data-analysis='failed'] {
   margin: 0 0 0.5rem;
 }
 
+.train .session-progress {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.reveal .next-due {
+  font-style: italic;
+}
+
 .train-board {
   max-width: 32rem;
 }

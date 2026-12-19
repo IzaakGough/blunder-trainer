@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,7 +9,13 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.detector import DETECTOR_VERSION
 from app.models import DEFAULT_USER_ID, Game, Puzzle
-from app.training import position_before_prev_move, record_attempt, select_next_puzzle
+from app.srs import Grade, interval_days
+from app.training import (
+    SessionProgress,
+    daily_session,
+    position_before_prev_move,
+    record_attempt,
+)
 
 router = APIRouter(prefix="/api", tags=["puzzles"])
 
@@ -104,8 +110,21 @@ class TrainingPuzzle(PuzzleSummary):
     prev_fen: str | None
 
 
+class Progress(BaseModel):
+    reviews_done: int
+    reviews_total: int
+    new_done: int
+    new_total: int
+    new_per_day: int
+    due_tomorrow: int  # reviews due by the end of tomorrow
+    puzzles_total: int  # 0 = nothing imported/detected yet
+
+
 class NextPuzzle(BaseModel):
-    puzzle: TrainingPuzzle | None  # None when there are no puzzles yet
+    # None when today's session is done (or there are no puzzles yet).
+    puzzle: TrainingPuzzle | None
+    kind: Literal["review", "new"] | None
+    progress: Progress
 
 
 @router.get("/train/next", response_model=NextPuzzle, name="getNextPuzzle", tags=["train"])
@@ -115,25 +134,43 @@ def get_next_puzzle(
         int | None, Query(description="Puzzle just shown; skipped if possible")
     ] = None,
 ) -> NextPuzzle:
-    """The next puzzle to train: unattempted first, then random (see app/training.py)."""
-    puzzle = select_next_puzzle(session, DEFAULT_USER_ID, exclude)
-    if puzzle is None:
-        return NextPuzzle(puzzle=None)
-    game = session.get_one(Game, puzzle.game_id)
+    """Next puzzle of today's session: due reviews, then capped new ones (app/training.py)."""
+    sel = daily_session(session, DEFAULT_USER_ID, datetime.now(UTC), exclude)
+    progress = _progress(sel.progress)
+    if sel.puzzle is None:
+        return NextPuzzle(puzzle=None, kind=None, progress=progress)
+    game = session.get_one(Game, sel.puzzle.game_id)
     return NextPuzzle(
         puzzle=TrainingPuzzle(
-            **_summary(puzzle, game).model_dump(),
-            prev_fen=position_before_prev_move(session, puzzle),
-        )
+            **_summary(sel.puzzle, game).model_dump(),
+            prev_fen=position_before_prev_move(session, sel.puzzle),
+        ),
+        kind=sel.kind,
+        progress=progress,
+    )
+
+
+def _progress(p: SessionProgress) -> Progress:
+    return Progress(
+        reviews_done=p.reviews_done,
+        reviews_total=p.reviews_total,
+        new_done=p.new_done,
+        new_total=p.new_total,
+        new_per_day=p.new_per_day,
+        due_tomorrow=p.due_tomorrow,
+        puzzles_total=p.puzzles_total,
     )
 
 
 AttemptResult = Literal["correct", "failed", "revealed"]
+GradeName = Literal["again", "hard", "good", "easy"]
 
 
 class AttemptIn(BaseModel):
     result: AttemptResult
     time_taken_ms: int = Field(ge=0)
+    # Solved, but only after an "also good" (non-best but winning) move had to be retried.
+    had_alternative: bool = False
 
 
 class Attempt(BaseModel):
@@ -141,7 +178,10 @@ class Attempt(BaseModel):
     puzzle_id: int
     result: AttemptResult
     time_taken_ms: int
+    grade: GradeName  # automatic FSRS grade
     created_at: datetime
+    next_due: datetime  # when the puzzle comes back in the daily session
+    interval_days: float
 
 
 @router.post(
@@ -153,16 +193,22 @@ class Attempt(BaseModel):
 def post_attempt(
     puzzle_id: int, body: AttemptIn, session: Annotated[Session, Depends(get_db)]
 ) -> Attempt:
-    """Record one solve attempt ('revealed' = pressed "Show solution", a fail)."""
+    """Record one solve attempt ('revealed' = pressed "Show solution", a fail), grade it
+    automatically and reschedule the puzzle (FSRS)."""
     puzzle = session.get(Puzzle, puzzle_id)
     if puzzle is None or puzzle.user_id != DEFAULT_USER_ID:
         raise HTTPException(status_code=404, detail="Puzzle not found")
-    attempt = record_attempt(session, puzzle, body.result, body.time_taken_ms)
+    attempt, srs = record_attempt(
+        session, puzzle, body.result, body.time_taken_ms, had_alternative=body.had_alternative
+    )
     session.commit()
     return Attempt(
         id=attempt.id,
         puzzle_id=attempt.puzzle_id,
         result=attempt.result,
         time_taken_ms=attempt.time_taken_ms,
+        grade=Grade(attempt.grade).name.lower(),
         created_at=attempt.created_at,
+        next_due=srs.due,
+        interval_days=round(interval_days(srs), 2),
     )

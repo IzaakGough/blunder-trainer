@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { uciSquares, type PuzzleType } from './api/puzzles'
-import { fetchNextPuzzle, recordAttempt, type TrainingPuzzle } from './api/train'
+import {
+  fetchNextPuzzle,
+  formatDueIn,
+  recordAttempt,
+  type Attempt,
+  type SessionProgress,
+  type TrainingPuzzle,
+} from './api/train'
 import { formatTimeControl, relativeDate, winPct } from './train/format'
 import {
   buildTimeline,
@@ -24,9 +31,11 @@ const LAST_MOVE_STYLE = { background: 'rgba(255, 213, 79, 0.45)' }
 /** Pause on the position before the opponent's move, then animate it in. */
 export const INTRO_DELAY_MS = 600
 
-/** Train: solve puzzles from my games one after another. */
+/** Train: today's spaced-repetition session (due reviews, then new puzzles). */
 export function TrainPage() {
   const [puzzle, setPuzzle] = useState<TrainingPuzzle | null | undefined>(undefined)
+  const [progress, setProgress] = useState<SessionProgress | null>(null)
+  const [saved, setSaved] = useState<Attempt | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [solve, setSolve] = useState<SolveState | null>(null)
   const [view, setView] = useState(0)
@@ -36,9 +45,10 @@ export function TrainPage() {
   const request = useCallback((exclude?: number) => {
     const seq = ++loadSeq.current
     fetchNextPuzzle(exclude)
-      .then((p) => {
+      .then((next) => {
         if (seq !== loadSeq.current) return
-        setPuzzle(p)
+        setPuzzle(next.puzzle)
+        setProgress(next.progress)
         setView(0)
       })
       .catch(() => seq === loadSeq.current && setLoadError(true))
@@ -86,7 +96,10 @@ export function TrainPage() {
       setSolve(next)
       if (!puzzle || !timeline || !next.result) return
       setView(timeline.puzzleIndex)
-      recordAttempt(puzzle.id, next.result, timeTakenMs(next) ?? 0).catch(() => setSaveError(true))
+      const id = puzzle.id
+      recordAttempt(id, next.result, timeTakenMs(next) ?? 0)
+        .then((a) => setSaved((cur) => (a.puzzle_id === id ? a : cur)))
+        .catch(() => setSaveError(true))
     },
     [puzzle, timeline],
   )
@@ -104,6 +117,7 @@ export function TrainPage() {
   const next = useCallback(() => {
     setPuzzle(undefined)
     setSolve(null)
+    setSaved(null)
     setSaveError(false)
     setLoadError(false)
     request(puzzle?.id)
@@ -131,7 +145,10 @@ export function TrainPage() {
   if (loadError) return <p className="error">Could not load a puzzle.</p>
   if (puzzle === undefined) return <p>Loading…</p>
   if (puzzle === null) {
-    return <p>No puzzles yet: import and analyse some games first.</p>
+    if (!progress?.puzzles_total) {
+      return <p>No puzzles yet: import and analyse some games first.</p>
+    }
+    return <SessionDone progress={progress} />
   }
   if (!timeline) return null
 
@@ -151,6 +168,7 @@ export function TrainPage() {
 
   return (
     <section className="train" aria-label="Train">
+      {progress && <ProgressLine progress={progress} />}
       <p className="caption">
         vs. {puzzle.opponent_name} · {formatTimeControl(puzzle.time_control)} ·{' '}
         {relativeDate(puzzle.played_at)}
@@ -180,7 +198,9 @@ export function TrainPage() {
           </button>
         </div>
       )}
-      {finished && solve && <RevealPanel puzzle={puzzle} solve={solve} onNext={next} />}
+      {finished && solve && (
+        <RevealPanel puzzle={puzzle} solve={solve} saved={saved} onNext={next} />
+      )}
       {saveError && <p className="error">Could not save this attempt.</p>}
       <p className="muted hint">← → step through moves{finished ? ' · Enter: next puzzle' : ''}</p>
     </section>
@@ -198,13 +218,42 @@ const RESULT_TEXT = {
   revealed: 'Solution shown.',
 } as const
 
+/** "Reviews 3/8 · New 2/10" */
+function ProgressLine({ progress: p }: { progress: SessionProgress }) {
+  return (
+    <p className="session-progress" aria-label="Session progress">
+      Reviews {p.reviews_done}/{p.reviews_total} · New {p.new_done}/{p.new_total}
+    </p>
+  )
+}
+
+function SessionDone({ progress: p }: { progress: SessionProgress }) {
+  const reviews = p.reviews_done + p.new_done
+  return (
+    <section className="train session-done" aria-label="Train">
+      <h2>Today's session is done</h2>
+      <p>
+        {reviews === 0
+          ? 'Nothing due today.'
+          : `You trained ${reviews} puzzle${reviews === 1 ? '' : 's'} today.`}{' '}
+        Tomorrow: {p.due_tomorrow} review{p.due_tomorrow === 1 ? '' : 's'} due
+        {p.new_per_day > 0 ? ` + up to ${p.new_per_day} new` : ''}.
+      </p>
+      {/* #10: free practice (attempts that don't change the schedule) goes here. */}
+      <p className="muted">Free practice is coming soon.</p>
+    </section>
+  )
+}
+
 function RevealPanel({
   puzzle: p,
   solve,
+  saved,
   onNext,
 }: {
   puzzle: TrainingPuzzle
   solve: SolveState
+  saved: Attempt | null
   onNext: () => void
 }) {
   const result = solve.result ?? 'revealed'
@@ -225,6 +274,7 @@ function RevealPanel({
         </span>{' '}
         · <a href={p.lichess_url}>View move on Lichess</a>
       </p>
+      {saved && <p className="next-due">See again {formatDueIn(saved.next_due)}</p>}
       <button type="button" onClick={onNext} autoFocus>
         Next puzzle
       </button>

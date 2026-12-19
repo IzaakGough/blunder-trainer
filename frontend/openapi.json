@@ -86,6 +86,66 @@
         }
       }
     },
+    "/api/settings/training": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Gettrainingsettings",
+        "operationId": "getTrainingSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingSettingsBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Updatetrainingsettings",
+        "operationId": "updateTrainingSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingSettingsBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/games": {
       "get": {
         "tags": [
@@ -383,7 +443,7 @@
           "train"
         ],
         "summary": "Getnextpuzzle",
-        "description": "The next puzzle to train: unattempted first, then random (see app/training.py).",
+        "description": "Next puzzle of today's session: due reviews, then capped new ones (app/training.py).",
         "operationId": "getNextPuzzle",
         "parameters": [
           {
@@ -435,7 +495,7 @@
           "puzzles"
         ],
         "summary": "Recordattempt",
-        "description": "Record one solve attempt ('revealed' = pressed \"Show solution\", a fail).",
+        "description": "Record one solve attempt ('revealed' = pressed \"Show solution\", a fail), grade it\nautomatically and reschedule the puzzle (FSRS).",
         "operationId": "recordAttempt",
         "parameters": [
           {
@@ -541,10 +601,29 @@
             "type": "integer",
             "title": "Time Taken Ms"
           },
+          "grade": {
+            "type": "string",
+            "enum": [
+              "again",
+              "hard",
+              "good",
+              "easy"
+            ],
+            "title": "Grade"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "next_due": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Next Due"
+          },
+          "interval_days": {
+            "type": "number",
+            "title": "Interval Days"
           }
         },
         "type": "object",
@@ -553,7 +632,10 @@
           "puzzle_id",
           "result",
           "time_taken_ms",
-          "created_at"
+          "grade",
+          "created_at",
+          "next_due",
+          "interval_days"
         ],
         "title": "Attempt"
       },
@@ -572,6 +654,11 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Time Taken Ms"
+          },
+          "had_alternative": {
+            "type": "boolean",
+            "title": "Had Alternative",
+            "default": false
           }
         },
         "type": "object",
@@ -841,13 +928,76 @@
                 "type": "null"
               }
             ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "new"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
           }
         },
         "type": "object",
         "required": [
-          "puzzle"
+          "puzzle",
+          "kind",
+          "progress"
         ],
         "title": "NextPuzzle"
+      },
+      "Progress": {
+        "properties": {
+          "reviews_done": {
+            "type": "integer",
+            "title": "Reviews Done"
+          },
+          "reviews_total": {
+            "type": "integer",
+            "title": "Reviews Total"
+          },
+          "new_done": {
+            "type": "integer",
+            "title": "New Done"
+          },
+          "new_total": {
+            "type": "integer",
+            "title": "New Total"
+          },
+          "new_per_day": {
+            "type": "integer",
+            "title": "New Per Day"
+          },
+          "due_tomorrow": {
+            "type": "integer",
+            "title": "Due Tomorrow"
+          },
+          "puzzles_total": {
+            "type": "integer",
+            "title": "Puzzles Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reviews_done",
+          "reviews_total",
+          "new_done",
+          "new_total",
+          "new_per_day",
+          "due_tomorrow",
+          "puzzles_total"
+        ],
+        "title": "Progress"
       },
       "PuzzleSummary": {
         "properties": {
@@ -1270,6 +1420,28 @@
           "prev_fen"
         ],
         "title": "TrainingPuzzle"
+      },
+      "TrainingSettingsBody": {
+        "properties": {
+          "new_per_day": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "New Per Day",
+            "description": "New puzzles introduced per day"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "description": "IANA timezone deciding where 'today' starts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_per_day",
+          "timezone"
+        ],
+        "title": "TrainingSettingsBody"
       },
       "ValidationError": {
         "properties": {

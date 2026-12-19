@@ -2,6 +2,7 @@ import { GamesPage } from './GamesPage'
 import { HealthStatus } from './HealthStatus'
 import { ImportSettingsForm } from './ImportSettingsForm'
 import { ReviewPage } from './ReviewPage'
+import { TrainingSettingsForm } from './TrainingSettingsForm'
 import { TrainPage } from './TrainPage'
 
 const NAV = [
@@ -43,6 +44,7 @@ function Page({ route }: { route: string }) {
         <>
           <HealthStatus />
           <ImportSettingsForm />
+          <TrainingSettingsForm />
           <GamesPage />
         </>
       )

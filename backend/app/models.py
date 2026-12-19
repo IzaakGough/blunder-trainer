@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -200,12 +201,15 @@ class Puzzle(UserOwnedMixin, Base):
 
 
 class PuzzleAttempt(UserOwnedMixin, Base):
-    """One attempt at a puzzle in the trainer (the input #8's spaced repetition builds on).
+    """One attempt at a puzzle in the trainer: the history spaced repetition is built from.
 
     `result`: 'correct' (solved), 'failed' (wrong move) or 'revealed' (pressed
-    "Show solution", which counts as a fail). ON DELETE CASCADE from puzzles: when a
-    detector re-run stops producing a puzzle, its attempt history goes with it (ids are
-    stable across re-runs, so puzzles that are still detected keep their history).
+    "Show solution", which counts as a fail). `grade`: the automatic FSRS rating
+    (app.srs.Grade, 1 Again .. 4 Easy) the schedule was updated with; replaying attempts'
+    (grade, created_at) in order rebuilds `puzzle_srs` (app.srs.replay).
+    ON DELETE CASCADE from puzzles: when a detector re-run stops producing a puzzle, its
+    attempt history goes with it (ids are stable across re-runs, so puzzles that are still
+    detected keep their history).
     """
 
     __tablename__ = "puzzle_attempts"
@@ -214,10 +218,53 @@ class PuzzleAttempt(UserOwnedMixin, Base):
             "result IN ('correct', 'failed', 'revealed')", name="puzzle_attempts_result"
         ),
         CheckConstraint("time_taken_ms >= 0", name="puzzle_attempts_time_taken"),
+        CheckConstraint("grade BETWEEN 1 AND 4", name="puzzle_attempts_grade"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     puzzle_id: Mapped[int] = mapped_column(ForeignKey("puzzles.id", ondelete="CASCADE"), index=True)
     result: Mapped[str] = mapped_column(String(10))
     time_taken_ms: Mapped[int]
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class PuzzleSrs(UserOwnedMixin, Base):
+    """FSRS state of a puzzle I have attempted (no row = a new puzzle). See app/srs.py.
+
+    Derived data: rebuildable from `puzzle_attempts` (app.srs.replay). `state` is
+    fsrs.State (1 learning, 2 review, 3 relearning); `due` is when it next enters the
+    daily session; `lapses` counts Again grades after the first attempt.
+    """
+
+    __tablename__ = "puzzle_srs"
+    __table_args__ = (Index("ix_puzzle_srs_user_due", "user_id", "due"),)
+
+    puzzle_id: Mapped[int] = mapped_column(
+        ForeignKey("puzzles.id", ondelete="CASCADE"), primary_key=True
+    )
+    state: Mapped[int] = mapped_column(SmallInteger)
+    stability: Mapped[float | None] = mapped_column(Float)
+    difficulty: Mapped[float | None] = mapped_column(Float)
+    due: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_review: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reps: Mapped[int] = mapped_column(default=0)
+    lapses: Mapped[int] = mapped_column(default=0)
+
+
+class TrainingSettings(UserOwnedMixin, Base):
+    """Per-user daily-session settings. A missing row means the defaults below."""
+
+    __tablename__ = "training_settings"
+    __table_args__ = (
+        UniqueConstraint("user_id"),
+        CheckConstraint("new_per_day >= 0", name="training_settings_new_per_day"),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    # New (never-attempted) puzzles introduced per local day.
+    new_per_day: Mapped[int] = mapped_column(default=10)
+    # IANA zone that decides where "today" starts and ends.
+    timezone: Mapped[str] = mapped_column(String(64), default="Europe/London")
