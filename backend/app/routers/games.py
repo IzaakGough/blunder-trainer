@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.importers import GameImporter, ImporterError, get_importers
-from app.models import DEFAULT_USER_ID, Game
+from app.models import DEFAULT_USER_ID, AnalysisJob, Game
 from app.sync import SyncConfigError, sync_user
 
 router = APIRouter(prefix="/api", tags=["games"])
@@ -31,6 +31,8 @@ class GameSummary(BaseModel):
     opponent_rating: int | None
     result: str
     outcome: str
+    # None: no analysis job (shouldn't happen for games imported after #3).
+    analysis_status: Literal["pending", "running", "done", "failed"] | None = None
 
 
 class GamesPage(BaseModel):
@@ -60,17 +62,20 @@ def list_games(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> GamesPage:
     user_id = DEFAULT_USER_ID
-    games = session.scalars(
-        select(Game)
+    rows = session.execute(
+        select(Game, AnalysisJob.status)
+        .outerjoin(AnalysisJob, AnalysisJob.game_id == Game.id)
         .where(Game.user_id == user_id)
         .order_by(Game.played_at.desc(), Game.id.desc())
         .limit(limit)
         .offset(offset)
     ).all()
-    return GamesPage(
-        total=_count(session, user_id),
-        items=[GameSummary.model_validate(g) for g in games],
-    )
+    items = []
+    for game, status in rows:
+        item = GameSummary.model_validate(game)
+        item.analysis_status = status
+        items.append(item)
+    return GamesPage(total=_count(session, user_id), items=items)
 
 
 @router.post(

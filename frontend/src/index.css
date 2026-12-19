@@ -65,3 +65,14 @@ td[data-outcome='win'] {
 td[data-outcome='loss'] {
   color: #c62828;
 }
+
+.analysis-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+td[data-analysis='failed'] {
+  color: #c62828;
+}

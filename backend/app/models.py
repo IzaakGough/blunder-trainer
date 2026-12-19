@@ -2,15 +2,18 @@ from datetime import datetime
 
 from sqlalchemy import (
     ARRAY,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
     Identity,
+    Index,
     String,
     Text,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 from app.db import Base
@@ -97,3 +100,65 @@ class SyncState(UserOwnedMixin, Base):
     # Start time of the newest game seen; the next sync fetches only games after it.
     last_played_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AnalysisJob(UserOwnedMixin, Base):
+    """Postgres-backed job queue: one engine-analysis job per game (see app/queue.py).
+
+    status: pending -> running -> done | failed. A running job whose `heartbeat_at` is
+    older than the lease is presumed orphaned and is re-queued (or failed after
+    `job_max_attempts`). Failed jobs can be retried (back to pending).
+    """
+
+    __tablename__ = "analysis_jobs"
+    __table_args__ = (
+        UniqueConstraint("game_id"),
+        CheckConstraint(
+            "status IN ('pending', 'running', 'done', 'failed')", name="analysis_jobs_status"
+        ),
+        Index("ix_analysis_jobs_status_id", "status", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(8), default="pending")
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    worker_id: Mapped[str | None] = mapped_column(String(128))
+    engine: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PlyAnalysis(UserOwnedMixin, Base):
+    """Raw engine analysis of one ply (both sides), so detection can re-run without the engine.
+
+    Evals are from White's POV (see app/engine.py): exactly one of `*_cp` / `*_mate` is set;
+    `mate > 0` White mates, `mate < 0` Black mates, `mate == 0` the position is checkmate.
+    `eval_before` = position before this move (= best line of `lines`); `eval_after` =
+    position after it (= `eval_before` of ply + 1; for the last ply, the final position).
+    `lines` = top-N multipv lines from the position before the move:
+    `[{"move_uci", "move_san", "cp", "mate", "pv": [uci, ...]}, ...]`, best first.
+    """
+
+    __tablename__ = "ply_analyses"
+    __table_args__ = (UniqueConstraint("game_id", "ply"),)
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"))
+    # 1-based: ply 1 is White's first move.
+    ply: Mapped[int]
+    color: Mapped[str] = mapped_column(String(5))  # side that played this move
+    fen_before: Mapped[str] = mapped_column(String(100))
+    move_uci: Mapped[str] = mapped_column(String(5))
+    move_san: Mapped[str] = mapped_column(String(10))
+    eval_before_cp: Mapped[int | None]
+    eval_before_mate: Mapped[int | None]
+    eval_after_cp: Mapped[int | None]
+    eval_after_mate: Mapped[int | None]
+    depth: Mapped[int]  # depth reached for the position before the move
+    lines: Mapped[list[dict]] = mapped_column(JSONB)
+    # Mover's clock (seconds) just before this move; NULL if unknown.
+    clock_before: Mapped[float | None] = mapped_column(Float)

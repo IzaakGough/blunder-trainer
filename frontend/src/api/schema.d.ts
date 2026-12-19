@@ -73,10 +73,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analysis/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Getanalysisprogress */
+        get: operations["getAnalysisProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retryfailedanalysis
+         * @description Re-queue every failed analysis job.
+         */
+        post: operations["retryFailedAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalysisProgress */
+        AnalysisProgress: {
+            /** Total Games */
+            total_games: number;
+            /** Analysed */
+            analysed: number;
+            /** Pending */
+            pending: number;
+            /** Running */
+            running: number;
+            /** Failed */
+            failed: number;
+        };
         /** GameSummary */
         GameSummary: {
             /** Id */
@@ -110,6 +160,8 @@ export interface components {
             result: string;
             /** Outcome */
             outcome: string;
+            /** Analysis Status */
+            analysis_status?: ("pending" | "running" | "done" | "failed") | null;
         };
         /** GamesPage */
         GamesPage: {
@@ -325,6 +377,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getAnalysisProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisProgress"];
+                };
+            };
+        };
+    };
+    retryFailedAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisProgress"];
+                };
             };
         };
     };

@@ -1,5 +1,6 @@
 # Dev mode:        docker compose up -d db      (run API + frontend natively)
-# Full-stack mode: docker compose up --build    (Postgres + API in containers)
+# Full-stack mode: docker compose up --build    (Postgres + API + analysis worker)
+# Worker only:     docker compose up --build worker   (e.g. with the API running natively)
 services:
   db:
     image: postgres:17
@@ -18,7 +19,9 @@ services:
       retries: 30
 
   api:
-    build: ./backend
+    build:
+      context: ./backend
+      target: api
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-blunder}:${POSTGRES_PASSWORD:-blunder}@db:5432/${POSTGRES_DB:-blunder_trainer}
     ports:
@@ -26,6 +29,25 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Stockfish analysis worker (python -m app.worker). Scale with `--scale worker=2`.
+  # Needs the schema migrated (the api service, or `alembic upgrade head` natively);
+  # until then it just waits and retries.
+  worker:
+    build:
+      context: ./backend
+      target: worker
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-blunder}:${POSTGRES_PASSWORD:-blunder}@db:5432/${POSTGRES_DB:-blunder_trainer}
+      ENGINE_DEPTH: ${ENGINE_DEPTH:-18}
+      ENGINE_MULTIPV: ${ENGINE_MULTIPV:-3}
+      ENGINE_THREADS: ${ENGINE_THREADS:-4}
+      ENGINE_HASH_MB: ${ENGINE_HASH_MB:-256}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
 
 volumes:
   pgdata:

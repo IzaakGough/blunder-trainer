@@ -8,13 +8,18 @@ Personal puzzle trainer built from your own chess blunders (FastAPI + python-che
 backend/     FastAPI + SQLAlchemy 2.0 + Alembic (uv-managed, Python 3.12)
   app/         application code (main.py, config.py, db.py, models.py, sync.py)
     importers/   source-agnostic GameImporter interface + Lichess implementation
-    routers/     API routes (settings, games, sync)
-  alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state)
+    routers/     API routes (settings, games, sync, analysis progress)
+    engine.py    reusable Stockfish/UCI wrapper (python-chess)
+    jobs.py      Postgres job queue (analysis_jobs, FOR UPDATE SKIP LOCKED)
+    analysis.py  per-ply game analysis -> ply_analyses
+    worker.py    analysis worker process (`python -m app.worker`)
+  alembic/     migrations (0001 = users + seeded user, 0002 = games/import settings/sync state,
+               0003 = analysis_jobs + ply_analyses)
   scripts/     export_openapi.py (used by the frontend client generator)
   tests/       pytest
 frontend/    React + TypeScript (Vite), Vitest
   src/api/     generated OpenAPI types (schema.d.ts) + typed client
-docker-compose.yml   Postgres (`db`) + the API (`api`)
+docker-compose.yml   Postgres (`db`), the API (`api`) and the Stockfish worker (`worker`)
 .github/workflows/ci.yml
 ```
 
@@ -58,12 +63,15 @@ npm run dev                                   # http://localhost:5173
 The page should say **"API healthy, DB connected"**. Vite proxies `/api` to
 `http://localhost:8000` (override with `VITE_API_PROXY_TARGET`).
 
-### Full-stack mode (Postgres + API in Docker)
+### Full-stack mode (Postgres + API + analysis worker in Docker)
 
 ```powershell
-docker compose up --build     # runs migrations, then serves the API on :8000
+docker compose up --build     # runs migrations, serves the API on :8000, starts the worker
 cd frontend; npm run dev      # the frontend still runs natively
 ```
+
+In dev mode, run just the worker in Docker next to the native API (after
+`uv run alembic upgrade head`): `docker compose up --build worker`.
 
 Stop with `docker compose down` (add `-v` to wipe the database volume).
 
@@ -74,6 +82,28 @@ Defaults: standard chess only; blitz, rapid and classical (bullet off); rated an
 the first sync takes the last 90 days or 200 games, whichever is smaller. Later syncs fetch
 only games newer than the last imported one (deduped on source + game id). Games come from
 the public Lichess export API, so no token is needed.
+
+## Game analysis
+
+Every newly imported game gets a row in `analysis_jobs` (same transaction as the import).
+The worker (`python -m app.worker`, the `worker` Compose service, which bundles a pinned
+Stockfish 19) claims jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so you can run several
+(`docker compose up --scale worker=2`). It analyses every position of the game once with
+multipv and stores one `ply_analyses` row per ply (both sides): FEN before the move, the
+move (UCI + SAN), eval before/after, depth, top lines with PVs, and the mover's clock.
+
+Evals are **from White's point of view**; exactly one of `*_cp` / `*_mate` is set
+(`mate > 0` White mates, `mate < 0` Black mates, `mate = 0` checkmate on the board).
+
+While working, a worker heartbeats its job. If it dies, the job's lease expires
+(`JOB_LEASE_SECONDS`, default 300) and it is re-queued, or marked failed after
+`JOB_MAX_ATTEMPTS` (3). Errors are stored on the job; the games page shows
+"N / M analysed", per-game status, and a **Retry failed** button.
+
+Engine settings (env vars or `.env`): `ENGINE_DEPTH` (18, max 20), `ENGINE_MULTIPV` (3),
+`ENGINE_THREADS` (4), `ENGINE_HASH_MB` (256). To run the worker natively, point
+`STOCKFISH_PATH` at a Stockfish binary, or unpack the official release into `.stockfish/`
+at the repo root (git-ignored), then `cd backend; uv run python -m app.worker`.
 
 ## Tests and checks
 
@@ -87,6 +117,9 @@ npm test                 # Vitest
 npm run lint
 npm run build
 ```
+
+The real-Stockfish integration test (`tests/test_stockfish.py`) skips if no binary is found
+(`STOCKFISH_PATH`, `stockfish` on PATH, or `.stockfish/`); CI installs Stockfish and requires it.
 
 Tests never hit the network: Lichess is faked from `backend/tests/fixtures/lichess_games.ndjson`
 (synthetic, in the API's documented format; regenerate with `generate_lichess_fixture.py`).

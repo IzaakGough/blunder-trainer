@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.importers import GameImporter, ImportFilters
+from app.jobs import enqueue_analysis
 from app.models import Game, ImportSettings, SyncState, User
 
 DEFAULT_SPEEDS = ["blitz", "rapid", "classical"]
@@ -82,7 +83,7 @@ def sync_source(
     """Fetch games newer than the watermark (first sync: the initial window) and store them.
 
     All-or-nothing: if the importer fails mid-stream nothing is written, so the watermark
-    never skips games. Commits on success.
+    never skips games. New games get an analysis job queued. Commits on success.
     """
     now = now or datetime.now(UTC)
     source = importer.source
@@ -110,6 +111,8 @@ def sync_source(
         )
     )
     new_ids = store_games(session, user_id, games)
+    # Same transaction: a game is never stored without its analysis job.
+    enqueue_analysis(session, user_id, new_ids)
 
     if games:
         newest = max(g.played_at for g in games)

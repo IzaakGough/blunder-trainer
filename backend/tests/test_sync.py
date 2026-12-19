@@ -23,7 +23,7 @@ NEWEST = datetime.fromtimestamp(1797000000, tz=UTC)
 def clean_db(db_engine: Engine) -> Iterator[Engine]:
     def reset() -> None:
         with db_engine.begin() as conn:
-            conn.execute(text("TRUNCATE games, import_settings, sync_state"))
+            conn.execute(text("TRUNCATE games, import_settings, sync_state CASCADE"))
             conn.execute(text("UPDATE users SET lichess_username = NULL"))
 
     reset()

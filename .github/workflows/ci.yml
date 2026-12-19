@@ -24,11 +24,15 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql+psycopg://blunder:blunder@localhost:5432/blunder_trainer_test
       REQUIRE_DB: "1" # fail, don't skip, if Postgres is unreachable
+      REQUIRE_STOCKFISH: "1" # fail, don't skip, the real-engine integration test
+      STOCKFISH_PATH: /usr/games/stockfish
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - name: Install Stockfish
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends stockfish
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

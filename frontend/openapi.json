@@ -168,10 +168,86 @@
           }
         }
       }
+    },
+    "/api/analysis/progress": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Getanalysisprogress",
+        "operationId": "getAnalysisProgress",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProgress"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analysis/retry": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Retryfailedanalysis",
+        "description": "Re-queue every failed analysis job.",
+        "operationId": "retryFailedAnalysis",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProgress"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AnalysisProgress": {
+        "properties": {
+          "total_games": {
+            "type": "integer",
+            "title": "Total Games"
+          },
+          "analysed": {
+            "type": "integer",
+            "title": "Analysed"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_games",
+          "analysed",
+          "pending",
+          "running",
+          "failed"
+        ],
+        "title": "AnalysisProgress"
+      },
       "GameSummary": {
         "properties": {
           "id": {
@@ -244,6 +320,23 @@
           "outcome": {
             "type": "string",
             "title": "Outcome"
+          },
+          "analysis_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "done",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Status"
           }
         },
         "type": "object",
